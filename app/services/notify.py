@@ -74,8 +74,8 @@ def queue_alerts_for_new_auctions() -> int:
                 auction_id=auction.id,
                 message=(
                     f"Neue Bekanntmachung {auction.aktenzeichen or ''} "
-                    f"({auction.court or 'Gericht unbekannt'}) – "
-                    f"Termin: {auction.auction_date or 'n/a'}"
+                    f"– {auction.court or (auction.address_snippet or '')[:80] or 'Details im Dashboard'} "
+                    f"– Termin: {auction.auction_date or 'n/a'}"
                 ),
             ))
             created += 1

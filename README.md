@@ -29,7 +29,7 @@ Kurzgefasst:
 
 | Feature | Beschreibung |
 |---|---|
-| **ZVG-Monitor** | Abos auf **PLZ-Filter** (`Bayern:80331,86150` – mehrere PLZ per Komma), Bundesländer oder Gerichte (`Bayern:AG München`); automatischer Crawl, Deduplizierung |
+| **ZVG-Monitor** | Suchen nativ im ZVG-Portal: **PLZ-Filter serverseitig** (`Bayern` + `97993, 80331`), Bundesländer oder Gerichte (`Bayern:AG München`); automatischer Crawl, Deduplizierung. **Robots-konform:** das Portal untersagt automatische Detail-Abrufe – der Crawler wertet daher nur die Suchergebnislisten aus (dort stehen Aktenzeichen, Objekt/Lage mit PLZ, Verkehrswert, Termin) |
 | **Alerts** | Regelbasiert (neue Bekanntmachung u. a.), Versand als Digest via **ntfy** und/oder **E-Mail** (Apprise) |
 | **Objekt-Dossier** | Geokodierung (Nominatim/OSM) → Umkreis-Analyse (Overpass: ÖPNV, Schulen, Einkauf …) → Deep-Links (Hochwasser, Lärm, Klima, Regionaldaten – verifizierte URLs) → Rechnung |
 | **Quellen (optional)** | Eigene Immobilienportale selbst definieren – per **Firecrawl** (eigenes Konto/API-Key, Eingabemaske in der Web-UI) oder respektvollem Direkt-HTTP. Generischer Extraktor (JSON-LD/schema.org + Heuristik). **Kein Portal vorkonfiguriert, Rechtsverantwortung beim Nutzer** (Bestätigungspflicht beim Anlegen, LEGAL.md) |
@@ -162,11 +162,13 @@ CI (.github/workflows/ci.yml): pytest + bash -n + ShellCheck bei jedem Push.
 
 ### Grenzen (ehrlich)
 
+- Das ZVG-Portal zeigt in der Ergebnisliste **keine Gerichtsnamen** (stehen
+  nur auf Detailseiten, die laut robots.txt nicht automatisch abgerufen
+  werden dürfen). Das Gericht-Abo matcht daher heuristisch über den Ort im
+  Adresstext – für präzise Filter ist der **PLZ-Filter der empfohlene Weg**.
 - Die ZVG-Landesportale ändern gelegentlich ihr HTML – der Parser arbeitet
   mit Heuristiken (Aktenzeichen-/Datums-/Verkehrswert-Muster) und Fehlern
   in `subscriptions.last_error`; neue Formate → Fixture + Parser ergänzen.
-- Die meisten Bundesland-Portale listen Termine gerichteweise; das
-  Gericht-Abo filtert per Teilstring auf Gericht/Adresse im Text.
 
 ## Lizenz
 

@@ -4,28 +4,36 @@ Rechtlicher Rahmen: amtliche Bekanntmachungen der Amtsgerichte (§ 41 ZVG).
 Abruf ist bewusst *respektvoll* gestaltet:
   - Rate-Limit (app.services.http.RateLimiter)
   - eindeutiger User-Agent
-  - robots.txt-Befolgung
+  - robots.txt wird STRENG beachtet – das Portal untersagt automatische
+    Abrufe der Detailseiten (showZvg/showAnhang); der Crawler wertet
+    deshalb ausschließlich die Suchergebnisliste aus. Dort sind alle
+    relevanten Felder enthalten: Aktenzeichen, Objekt/Lage (mit PLZ),
+    Verkehrswert und Termin.
   - Deduplizierung in der lokalen Datenbank
 
-Die HTML-Struktur der Bundesland-Portale variiert; der Parser arbeitet
-daher mit defensiven Heuristiken (Aktenzeichen-/Datums-/Verkehrswert-Muster)
-und ist bewusst erweiterbar. Fehlschläge werden transparent geloggt und in
-`subscriptions.last_error` sichtbar gemacht.
+Technik: das ZVG-Portal (zvg-portal.de) ist eine Suchmaske
+(index.php?button=Suchen, POST). Bundesland-Codes: bw, by, be, br, hb, hh,
+he, mv, ni, nw, rp, sl, sn, st, sh, th. Die PLZ-Suche ist serverseitig
+verfügbar (Parameter `plz`) – der PLZ-Filter läuft daher nativ im Portal.
+
+Die Felder werden per defensiver Heuristik aus dem Ergebnis-HTML geholt;
+Pro-Objekt-Zeilen im Portal erstrecken sich über mehrere <tr> – der Parser
+akkumuliert Zeilen zu Blöcken (Start = Zeile mit Aktenzeichen).
 """
 from __future__ import annotations
 
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
 from urllib.parse import urljoin
 
+import requests
 from bs4 import BeautifulSoup
 from sqlalchemy import select
 
 from app import config
 from app.models import Auction, Subscription, utcnow
-from app.services.http import http_get
+from app.services.http import GLOBAL_RATE_LIMITER, ROBOTS
 
 log = logging.getLogger("immoodossier.zvg")
 
@@ -36,15 +44,49 @@ BUNDESLAENDER = [
     "Sachsen-Anhalt", "Schleswig-Holstein", "Thüringen",
 ]
 
-# Typische Aktenzeichen: "12 K 3456/21", "2 K 0345/2021", "17 K 1234/99"
+# Kanonischer Name -> land_abk-Code des ZVG-Portals
+LAND_ABBREV = {
+    "Baden-Württemberg": "bw",
+    "Bayern": "by",
+    "Berlin": "be",
+    "Brandenburg": "br",
+    "Bremen": "hb",
+    "Hamburg": "hh",
+    "Hessen": "he",
+    "Mecklenburg-Vorpommern": "mv",
+    "Niedersachsen": "ni",
+    "Nordrhein-Westfalen": "nw",
+    "Rheinland-Pfalz": "rp",
+    "Saarland": "sl",
+    "Sachsen": "sn",
+    "Sachsen-Anhalt": "st",
+    "Schleswig-Holstein": "sh",
+    "Thüringen": "th",
+}
+
+# Typische Aktenzeichen: "12 K 3456/21", "0804 K 0040/2025", "K 0025/2024"
+# (einige Landesportale lassen das Nummernpräfix weg – optionaler Buchstaben-Prefix)
 AKTENZEICHEN_RE = re.compile(
-    r"\b(\d{1,4}\s?[A-Za-z]{0,2}\s?\d{1,6}\s*/\s*\d{2,4})\b"
+    r"\b((?:[A-Z]{1,2}\s+)?\d{1,4}\s?[A-Za-z]{0,2}\s?\d{1,6}\s*/\s*\d{2,4})\b"
 )
+# Numerisch: "15.09.2026, 09:00 Uhr"
 DATUM_UHR_RE = re.compile(
     r"(\d{1,2}\.\d{1,2}\.\d{4}),?\s*(\d{1,2}:\d{2})\s*Uhr"
 )
+# Ausgeschrieben: "Freitag, 28. August 2026, 09:30 Uhr"
+_MONATE = {
+    "januar": 1, "februar": 2, "märz": 3, "april": 4, "mai": 5, "juni": 6,
+    "juli": 7, "august": 8, "september": 9, "oktober": 10, "november": 11,
+    "dezember": 12,
+}
+DATUM_WOERTLICH_RE = re.compile(
+    r"(\d{1,2})\.\s?(Januar|Februar|März|April|Mai|Juni|Juli|August|September"
+    r"|Oktober|November|Dezember)\s+(\d{4}),?\s+(\d{1,2}:\d{2})\s*Uhr",
+    re.I,
+)
+# "Verkehrswert: 350.000,00 EUR" | "Verkehrswert in € 55.000,00" | "Verkehrswert in €: ..."
 VERKEHRSWERT_RE = re.compile(
-    r"Verkehrswert[:\s]*([\d.]+(?:,\d{1,2})?)\s*(?:EUR|Euro|€)?", re.I
+    r"Verkehrswert(?:\s+in\s+€)?[:\s]*?([\d.]+(?:,\d{1,2})?)"
 )
 GERICHT_RE = re.compile(r"\b((?:AG|LG)\s+[A-Za-zÄÖÜäöüß.\-]+(?:\s+[A-Za-zÄÖÜäöüß.\-]+)?)")
 
@@ -74,60 +116,84 @@ def _clean_euro(raw: str) -> float | None:
         return None
 
 
-def parse_state_links(html: str, base_url: str) -> list[dict]:
-    """Findet Bundesland-Links auf der ZVG-Einstiegsseite."""
-    soup = BeautifulSoup(html, "html.parser")
-    found: dict[str, dict] = {}
-    for a in soup.find_all("a", href=True):
-        label = " ".join(a.get_text(" ", strip=True).split())
-        for land in BUNDESLAENDER:
-            if land.lower() in label.lower() and land not in found:
-                found[land] = {"name": land, "url": urljoin(base_url, a["href"])}
-    return sorted(found.values(), key=lambda d: d["name"])
+def _normalize_date(match: re.Match) -> str:
+    """'28. August 2026, 09:30 Uhr' -> '28.08.2026, 09:30 Uhr'."""
+    day = int(match.group(1))
+    month = _MONATE[match.group(2).lower()]
+    return f"{day:02d}.{month:02d}.{match.group(3)}, {match.group(4)} Uhr"
+
+
+def _table_blocks(soup: BeautifulSoup, base_url: str) -> list[tuple[str, str | None]]:
+    """ZVG-Ergebnistabellen: Eine Bekanntmachung = mehrere <tr>.
+    Block-Start = Zeile mit Aktenzeichen; Folgezeilen werden angehängt."""
+    blocks: list[tuple[str, str | None]] = []
+    current: list[str] = []
+    current_link: str | None = None
+
+    for tr in soup.find_all("tr"):
+        text = " ".join(tr.get_text(" ", strip=True).split())
+        if not text:
+            continue
+        link = tr.find("a", href=True)
+        if AKTENZEICHEN_RE.search(text):
+            if current:
+                blocks.append((" ".join(current), current_link))
+            current = [text]
+            current_link = urljoin(base_url, link["href"]) if link else None
+        elif current:
+            current.append(text)
+    if current:
+        blocks.append((" ".join(current), current_link))
+    return blocks
 
 
 def _candidate_text_blocks(soup: BeautifulSoup, base_url: str) -> list[tuple[str, str | None]]:
-    """Kandidaten-Blöcke: Tabellenzeilen, Absätze, Listeneinträge (+ zugehöriger Link)."""
+    """Fallback für nicht-tabellarische Portale: Blätter-Elemente."""
     blocks: list[tuple[str, str | None]] = []
-    seen_texts: set[str] = set()
+    seen: set[str] = set()
 
     def add(el, link_href: str | None) -> None:
         text = " ".join(el.get_text(" ", strip=True).split())
-        if not text or len(text) > 4000 or text in seen_texts:
+        if not text or len(text) > 4000 or text in seen:
             return
-        seen_texts.add(text)
+        seen.add(text)
         blocks.append((text, link_href))
 
-    for tr in soup.find_all("tr"):
-        a = tr.find("a", href=True)
-        add(tr, urljoin(base_url, a["href"]) if a else None)
     for tag in soup.find_all(["p", "li", "div"]):
         if tag.find(["tr", "p", "li", "div"]):
-            continue  # nur Blätter-Elemente, keine Doppelung
+            continue
         a = tag.find("a", href=True)
         add(tag, urljoin(base_url, a["href"]) if a else None)
     return blocks
 
 
-def parse_announcements(html: str, base_url: str, bundesland: str | None = None) -> list[Announcement]:
-    """Extrahiert Bekanntmachungen per Heuristik aus beliebigem ZVG-HTML."""
+def parse_announcements(
+    html: str, base_url: str, bundesland: str | None = None
+) -> list[Announcement]:
+    """Extrahiert Bekanntmachungen per Heuristik aus ZVG-Ergebnis-HTML."""
     soup = BeautifulSoup(html, "html.parser")
+    blocks = _table_blocks(soup, base_url) or _candidate_text_blocks(soup, base_url)
     results: dict[tuple, Announcement] = {}
 
-    for text, link in _candidate_text_blocks(soup, base_url):
+    for text, link in blocks:
         az_match = AKTENZEICHEN_RE.search(text)
         if not az_match:
             continue
         az = re.sub(r"\s+", " ", az_match.group(1))
-        date_match = DATUM_UHR_RE.search(text)
+        date_match = DATUM_WOERTLICH_RE.search(text)
+        if date_match:
+            date_str = _normalize_date(date_match)
+        else:
+            date_match = DATUM_UHR_RE.search(text)
+            date_str = (
+                f"{date_match.group(1)}, {date_match.group(2)} Uhr" if date_match else None
+            )
         vw_match = VERKEHRSWERT_RE.search(text)
         court_match = GERICHT_RE.search(text)
         ann = Announcement(
             aktenzeichen=az,
             court=court_match.group(1).strip() if court_match else None,
-            auction_date=f"{date_match.group(1)}, {date_match.group(2)} Uhr"
-            if date_match
-            else None,
+            auction_date=date_str,
             verkehrswert=_clean_euro(vw_match.group(1)) if vw_match else None,
             address_snippet=text[:500],
             source_url=link or base_url,
@@ -137,7 +203,6 @@ def parse_announcements(html: str, base_url: str, bundesland: str | None = None)
         key = ann.key()
         if key in results:
             existing = results[key]
-            # reichere Daten bevorzugen
             for attr in ("court", "auction_date", "verkehrswert"):
                 if getattr(existing, attr) is None:
                     setattr(existing, attr, getattr(ann, attr))
@@ -147,53 +212,28 @@ def parse_announcements(html: str, base_url: str, bundesland: str | None = None)
     return list(results.values())
 
 
-class ZvgClient:
-    """Respektvoller Client für das ZVG-Portal."""
+def match_bundesland(text: str | None) -> str | None:
+    """Findet das kanonische Bundesland für (fast) beliebige Schreibweisen."""
+    def norm(s: str | None) -> str:
+        return re.sub(r"[^a-zäöüß]", "", (s or "").lower())
 
-    def __init__(self, landing_url: str | None = None):
-        self.landing_url = landing_url or config.ZVG_PORTAL_URL
+    needle = norm(text)
+    if not needle:
+        return None
+    for land in BUNDESLAENDER:            # exakt (normalisiert)
+        if norm(land) == needle:
+            return land
+    for land in BUNDESLAENDER:            # Präfix-Toleranz ("Baye", "BadenWürttemberg")
+        canonical = norm(land)
+        if canonical.startswith(needle) or needle.startswith(canonical):
+            return land
+    return None
 
-    def fetch_landing(self) -> list[dict]:
-        resp = http_get(self.landing_url)
-        return parse_state_links(resp.text, self.landing_url)
-
-    def fetch_state_page(self, state_url: str) -> list[Announcement]:
-        resp = http_get(state_url)
-        land = next(
-            (l["name"] for l in self.fetch_landing() if l["url"] == state_url), None
-        )
-        return parse_announcements(resp.text, state_url, bundesland=land)
-
-
-# --------------------------------------------------------------------------
-# Synchronisation mit der Datenbank
-# --------------------------------------------------------------------------
 
 def _match_text(text: str | None, needle: str) -> bool:
     if not text or not needle:
         return False
     return needle.lower() in text.lower()
-
-
-def _norm_land(text: str | None) -> str:
-    """Normalisiert Bundesland-Namen für Toleranz-Matching
-    ('Baden-Württemberg' == 'BadenWürttemberg' == 'baden württemberg')."""
-    return re.sub(r"[^a-zäöüß]", "", (text or "").lower())
-
-
-def match_bundesland(text: str | None) -> str | None:
-    """Findet das kanonische Bundesland für (fast) beliebige Schreibweisen."""
-    needle = _norm_land(text)
-    if not needle:
-        return None
-    for land in BUNDESLAENDER:            # exakt (normalisiert)
-        if _norm_land(land) == needle:
-            return land
-    for land in BUNDESLAENDER:            # Präfix-Toleranz ("Baye", "Nordrhein")
-        canonical = _norm_land(land)
-        if canonical.startswith(needle) or needle.startswith(canonical):
-            return land
-    return None
 
 
 def _parse_abo_value(kind: str, value: str) -> tuple[str, str | None, list[str]]:
@@ -268,46 +308,107 @@ def filter_by_plz(
     ]
 
 
-def sync_subscription(
-    sub: Subscription, client: ZvgClient | None = None
-) -> dict:
-    """Crawlt ein Abo, legt neue Auctions an, erzeugt Alerts. Rückgabe: Stats."""
+def _court_matches(needle: str, court: str | None, text: str | None) -> bool:
+    """Toleranter Gerichts-Match: 'AG München' matcht auch '80331 München'
+    (die Ergebnisliste des Portals zeigt keine Gerichtsnamen)."""
+    core = re.sub(r"^(AG|LG)\s+", "", needle or "", flags=re.I).strip()
+    for token in {needle, core}:
+        if not token:
+            continue
+        if _match_text(court, token) or _match_text(text, token):
+            return True
+    return False
+
+
+class ZvgClient:
+    """Respektvoller Client für das ZVG-Portal (Suche per POST, kein Detail-Crawl)."""
+
+    BASE = "https://www.zvg-portal.de/"
+    SEARCH_URL = BASE + "index.php?button=Suchen"
+    FORM_URL = BASE + "index.php?button=Termine suchen"
+
+    def __init__(self):
+        self._session: requests.Session | None = None
+
+    def _get_session(self) -> requests.Session:
+        if self._session is None:
+            if not ROBOTS.allowed(self.SEARCH_URL):
+                raise PermissionError(
+                    "robots.txt verbietet den Abruf des ZVG-Portals"
+                )
+            self._session = requests.Session()
+            self._session.headers.update({"User-Agent": config.USER_AGENT})
+            # Suchformular laden (etabliert Server-Kontext; Fehler tolerierbar)
+            try:
+                GLOBAL_RATE_LIMITER.wait()
+                self._session.get(self.FORM_URL, timeout=config.HTTP_TIMEOUT)
+            except requests.RequestException as exc:
+                log.warning("ZVG-Suchformular nicht ladbar: %s", exc)
+        return self._session
+
+    def search(self, land_abk: str, plz: str | None = None) -> str:
+        """Führt eine Portal-Suche aus, liefert Ergebnis-HTML (latin-1 dekodiert)."""
+        data = {
+            "ger_name": "", "az1": "", "az2": "", "az3": "", "az4": "",
+            "obj": "", "str": "", "hnr": "", "ort": "", "ortsteil": "",
+            "vtermin": "", "btermin": "", "ger_id": "0", "order_by": "2",
+            "art": "", "obj_liste": "",
+            "land_abk": land_abk, "plz": plz or "",
+        }
+        session = self._get_session()
+        GLOBAL_RATE_LIMITER.wait()
+        log.info("ZVG-Suche: land=%s plz=%s", land_abk, plz or "-")
+        resp = session.post(self.SEARCH_URL, data=data, timeout=config.HTTP_TIMEOUT)
+        resp.raise_for_status()
+        html = resp.content.decode("latin-1", errors="replace")
+        if "falsche Parameter" in html:
+            raise RuntimeError(
+                "ZVG-Portal lehnt die Suchparameter ab – vermutlich hat das "
+                "Portal sein Formular geändert (Parser anpassen)"
+            )
+        return html
+
+
+# --------------------------------------------------------------------------
+# Synchronisation mit der Datenbank
+# --------------------------------------------------------------------------
+
+def sync_subscription(sub: Subscription, client: ZvgClient | None = None) -> dict:
+    """Crawlt ein Abo (Suche im Portal), legt neue Auctions an, erzeugt Alerts."""
     from app.database import session_scope
     from app.services.notify import queue_alerts_for_new_auctions
 
     client = client or ZvgClient()
     stats = {"found": 0, "new": 0, "kept": 0}
 
+    land, gericht_filter, plz_list = _parse_abo_value(sub.kind, sub.value)
+    land_abk = LAND_ABBREV.get(land)
+    if land_abk is None:
+        raise LookupError(
+            f"Unbekanntes Bundesland: '{land}' – erwartetet eines von: "
+            + ", ".join(sorted(LAND_ABBREV))
+        )
+
+    # Suche: PLZ-Filter nativ im Portal (eine Suche pro PLZ), sonst ganzes Land
+    if sub.kind == "plz":
+        pages = [client.search(land_abk, plz=plz) for plz in plz_list]
+    else:
+        pages = [client.search(land_abk)]
+
+    announcements: list[Announcement] = []
+    seen: set[tuple] = set()
+    for page in pages:
+        for ann in parse_announcements(page, client.BASE, bundesland=land):
+            if ann.key() in seen:
+                continue
+            seen.add(ann.key())
+            announcements.append(ann)
+    stats["found"] = len(announcements)
+
     with session_scope() as session:
         sub = session.get(Subscription, sub.id)
         try:
-            land, gericht_filter, plz_list = _parse_abo_value(sub.kind, sub.value)
-            landing = client.fetch_landing()
-            url = next(
-                (e["url"] for e in landing if e["name"].lower() == land.lower()),
-                None,
-            )
-            if url is None:
-                raise LookupError(
-                    f"Bundesland-Link '{land}' auf {client.landing_url} nicht gefunden"
-                )
-
-            resp = http_get(url)
-            announcements = parse_announcements(resp.text, url, bundesland=land)
-            stats["found"] = len(announcements)
-
-            if sub.kind == "gericht":
-                announcements = [
-                    a
-                    for a in announcements
-                    if _match_text(a.court, gericht_filter)
-                    or _match_text(a.address_snippet, gericht_filter)
-                ]
-            elif sub.kind == "plz":
-                announcements = filter_by_plz(announcements, plz_list)
-
             for ann in announcements:
-
                 existing = session.execute(
                     select(Auction).where(
                         Auction.aktenzeichen == ann.aktenzeichen,
@@ -317,6 +418,11 @@ def sync_subscription(
                 if existing:
                     stats["kept"] += 1
                     continue
+
+                if sub.kind == "gericht" and not _court_matches(
+                    gericht_filter, ann.court, ann.address_snippet
+                ):
+                    continue  # passt nicht zum Gericht-Filter (kein Speichern)
 
                 auction = Auction(
                     aktenzeichen=ann.aktenzeichen,
@@ -337,8 +443,8 @@ def sync_subscription(
             sub.last_error = None
             session.commit()
             log.info(
-                "Abo %s (%s): %s gefunden, %s neu",
-                sub.value, sub.kind, stats["found"], stats["new"],
+                "Abo %s (%s): %s gefunden, %s neu, %s bekannt",
+                sub.value, sub.kind, stats["found"], stats["new"], stats["kept"],
             )
         except Exception as exc:  # bewusst breit: Fehler sichtbar machen
             sub.last_crawled_at = utcnow()

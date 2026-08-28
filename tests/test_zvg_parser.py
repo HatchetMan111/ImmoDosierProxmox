@@ -1,77 +1,104 @@
-"""Tests des ZVG-HTML-Parsers (Heuristiken, mit Fixtures)."""
+"""Tests des ZVG-HTML-Parsers (Heuristiken, mit Fixtures aus echter Struktur)."""
 from pathlib import Path
+
+import pytest
 
 from app.services.zvg import (
     Announcement,
+    ZvgClient,
     _parse_abo_value,
     filter_by_plz,
     parse_announcements,
-    parse_state_links,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _clean_db(session):
+    """Sync-Tests committen (intern eigene Sessions) -> vor jedem Test wischen."""
+    from sqlalchemy import delete
+
+    from app.models import AlertLog, Auction, DossierItem, Object, Subscription
+
+    session.execute(delete(AlertLog))
+    session.execute(delete(DossierItem))
+    session.execute(delete(Auction))
+    session.execute(delete(Object))
+    session.execute(delete(Subscription))
+    session.flush()
 
 
 def _load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def test_parse_announcements_findet_zwei_eintraege():
-    anns = parse_announcements(_load("zvg_sample.html"), "https://zvg.example/bayern.html")
+# --- Echte ZVG-Suchergebnis-Struktur (Multi-<tr> pro Bekanntmachung) ------
+
+def test_parse_searchresult_findet_zwei_eintraege():
+    anns = parse_announcements(_load("zvg_searchresult.html"), ZvgClient.BASE, bundesland="Bayern")
     assert len(anns) == 2
     az = {a.aktenzeichen for a in anns}
-    assert az == {"17 K 1234/24", "2 K 987/23"}
+    assert az == {"0804 K 0040/2025", "1540 K 0359/2024"}
 
 
-def test_parse_announcements_felder():
+def test_parse_searchresult_felder():
+    anns = parse_announcements(_load("zvg_searchresult.html"), ZvgClient.BASE, bundesland="Bayern")
+    first = next(a for a in anns if a.aktenzeichen == "0804 K 0040/2025")
+    # ausgeschriebenes Datum wird normalisiert
+    assert first.auction_date == "28.08.2026, 09:30 Uhr"
+    assert first.verkehrswert == 55000.0          # "Verkehrswert in € 55.000,00"
+    assert "94078 Freyung" in first.address_snippet  # PLZ in Objekt/Lage
+    assert first.source_url == ZvgClient.BASE + "index.php?button=showZvg&zvg_id=48914&land_abk=by"
+    assert first.bundesland == "Bayern"
+
+
+def test_parse_searchresult_numerisches_datum_und_eur():
+    anns = parse_announcements(_load("zvg_searchresult.html"), ZvgClient.BASE)
+    second = next(a for a in anns if a.aktenzeichen == "1540 K 0359/2024")
+    assert second.auction_date == "15.09.2026, 09:00 Uhr"
+    assert second.verkehrswert == 280000.0
+
+
+def test_parse_searchresult_detail_link_wins_ueber_anhang():
+    """Der Block-Link muss der Aktenzeichen-/Detail-Link sein, nicht der PDF-Link."""
+    anns = parse_announcements(_load("zvg_searchresult.html"), ZvgClient.BASE)
+    assert all("showZvg" in (a.source_url or "") for a in anns)
+
+
+# --- Legacy-Struktur (eine <tr> pro Bekanntmachung) -----------------------
+
+def test_parse_announcements_felder_altformat():
     anns = parse_announcements(_load("zvg_sample.html"), "https://zvg.example/bayern.html")
+    assert len(anns) == 2
     first = next(a for a in anns if a.aktenzeichen == "17 K 1234/24")
     assert first.court == "AG Musterstadt"
     assert first.auction_date == "15.09.2026, 09:00 Uhr"
     assert first.verkehrswert == 350000.0
-    assert first.source_url == "https://zvg.example/index.php?aktenzeichen=17+K+1234/24"
-    assert "Musterstraße" in first.address_snippet
-
-
-def test_parse_announcements_verkehrswert_mit_dezimalstellen():
-    anns = parse_announcements(_load("zvg_sample.html"), "https://zvg.example/bayern.html")
-    second = next(a for a in anns if a.aktenzeichen == "2 K 987/23")
-    assert second.verkehrswert == 480000.5
-
-
-def test_parse_announcements_ignoriert_zeilen_ohne_aktenzeichen():
-    anns = parse_announcements(_load("zvg_sample.html"), "https://zvg.example/bayern.html")
-    assert all("Hinweis" != a.aktenzeichen for a in anns)
 
 
 def test_parse_announcements_leer_bei_irrelevantem_html():
     assert parse_announcements("<html><body><p>Hallo Welt</p></body></html>", "https://x") == []
 
 
-def test_parse_state_links():
+def test_parse_az_ohne_nummerpraefix():
+    """Manche Landesportale: 'K 0025/2024' statt '12 K 0025/2024' (realer Live-Fall)."""
     html = """
-    <html><body>
-      <ul>
-        <li><a href="/bayern.html">Zwangsversteigerungen Bayern</a></li>
-        <li><a href="/hessen/index.php">Zwangsversteigerungen Hessen</a></li>
-        <li><a href="/impressum.html">Impressum</a></li>
-      </ul>
-    </body></html>
+    <table>
+      <tr><td>Aktenzeichen <a href="index.php?button=showZvg&zvg_id=8577&land_abk=bw">K 0025/2024</a></td></tr>
+      <tr><td>Objekt/Lage Sonstiges, 97993 Beispielort</td></tr>
+      <tr><td>Verkehrswert in € 40.000,00</td></tr>
+      <tr><td>Termin Montag, 07. September 2026, 08:00 Uhr</td></tr>
+    </table>
     """
-    links = parse_state_links(html, "https://zvg.example/")
-    names = {l["name"] for l in links}
-    assert "Bayern" in names and "Hessen" in names
-    bayern = next(l for l in links if l["name"] == "Bayern")
-    assert bayern["url"] == "https://zvg.example/bayern.html"
+    anns = parse_announcements(html, "https://www.zvg-portal.de/", bundesland="Baden-Württemberg")
+    assert len(anns) == 1
+    assert anns[0].aktenzeichen == "K 0025/2024"
+    assert anns[0].auction_date == "07.09.2026, 08:00 Uhr"
+    assert anns[0].verkehrswert == 40000.0
 
 
-def test_announcement_key_dedupe():
-    a1 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
-    a2 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
-    assert a1.key() == a2.key()
-
-
-# --- PLZ-Filter und Abo-Formate ------------------------------------------
+# --- PLZ-Filter und Abo-Formate -------------------------------------------
 
 def _bayern_muenchen():
     return Announcement(
@@ -122,8 +149,6 @@ def test_parse_abo_value_tolerant_ohne_doppelpunkt():
 
 
 def test_parse_abo_value_fehler():
-    import pytest
-
     for kind, value in [
         ("gericht", "Bayern"),
         ("plz", "Bayern"),
@@ -132,3 +157,115 @@ def test_parse_abo_value_fehler():
     ]:
         with pytest.raises(ValueError):
             _parse_abo_value(kind, value)
+
+
+def test_announcement_key_dedupe():
+    a1 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
+    a2 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
+    assert a1.key() == a2.key()
+
+
+# --- Sync mit FakeClient (kein Netz) --------------------------------------
+
+class FakeClient:
+    BASE = "https://www.zvg-portal.de/"
+
+    def __init__(self, pages, court=None):
+        self.pages = pages
+        self.court = court
+        self.searches: list[tuple[str, str | None]] = []
+
+    def search(self, land_abk, plz=None):
+        self.searches.append((land_abk, plz))
+        return self.pages
+
+    def fetch_detail(self, url):  # wird im Crawler bewusst nicht mehr genutzt
+        raise AssertionError("Detail-Abrufe sind robots-bedingt deaktiviert")
+
+
+def _sub_factory(session, **kwargs):
+    from app.models import Subscription
+
+    kwargs.setdefault("kind", "plz")
+    kwargs.setdefault("value", "Bayern:94078")
+    sub = Subscription(**kwargs)
+    session.add(sub)
+    session.commit()  # sync_subtitle liest in eigener Session -> muss persistieren
+    session.flush()
+    return sub
+
+
+def test_sync_plz_abo_legt_auctions_an(session, auction_factory):
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="plz", value="Bayern:94078")
+    client = FakeClient(_load("zvg_searchresult.html"))
+
+    stats = sync_subscription(sub, client=client)
+    assert stats["new"] == 2
+    assert stats["found"] == 2
+    assert client.searches == [("by", "94078")]  # nativer PLZ-Filter im Portal
+
+    from sqlalchemy import select
+
+    from app.models import Auction
+
+    auctions = session.execute(select(Auction)).scalars().all()
+    freyung = next(a for a in auctions if "Freyung" in (a.address_snippet or ""))
+    assert freyung.verkehrswert == 55000.0
+    assert freyung.bundesland == "Bayern"
+    assert freyung.source_url.endswith("zvg_id=48914&land_abk=by")
+
+
+def test_sync_plz_abo_mehrere_plz_ein_suche_pro_plz(session):
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="plz", value="Bayern:94078,86150")
+    client = FakeClient(_load("zvg_searchresult.html"))
+    stats = sync_subscription(sub, client=client)
+    # zwei Suchen, aber Dedupe über identische Seiten
+    assert client.searches == [("by", "94078"), ("by", "86150")]
+    assert stats["new"] == 2
+
+
+def test_sync_gericht_abo_filtert_adresstext(session):
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="gericht", value="Bayern:AG Freyung")
+    client = FakeClient(_load("zvg_searchresult.html"))
+    stats = sync_subscription(sub, client=client)
+    # Gerichtsname steht nicht in der Liste – Match läuft über den Ort im Text
+    assert stats["new"] == 1
+
+    from sqlalchemy import select
+
+    from app.models import Auction
+
+    auctions = session.execute(select(Auction)).scalars().all()
+    assert len(auctions) == 1
+    assert "Freyung" in auctions[0].address_snippet
+
+
+def test_sync_gericht_abo_verwirft_nicht_passende(session):
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="gericht", value="Bayern:AG Nürnberg")
+    client = FakeClient(_load("zvg_searchresult.html"))
+    stats = sync_subscription(sub, client=client)
+    assert stats["new"] == 0
+
+    from sqlalchemy import select
+
+    from app.models import Auction
+
+    assert session.execute(select(Auction)).scalars().all() == []
+
+
+def test_sync_unbekanntes_bundesland(session):
+    import pytest
+
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="plz", value="Hierzland:12345")
+    with pytest.raises(LookupError):
+        sync_subscription(sub, client=FakeClient("<html></html>"))
