@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ImmoDossier{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <nav>
+    <a class="brand" href="/">Immo<span>Dossier</span></a>
+    <a href="/">Dashboard</a>
+    <a href="/objects">Objekte</a>
+    <a href="/zvg">ZVG-Monitor</a>
+    <a href="/import">Import</a>
+    <a href="/settings">Einstellungen</a>
+  </nav>
+</header>
+<main>
+  {% if request.query_params.get('msg') %}
+    <div class="flash ok">{{ request.query_params.get('msg') }}</div>
+  {% endif %}
+  {% if request.query_params.get('err') %}
+    <div class="flash err">⚠ {{ request.query_params.get('err') }}</div>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer>
+  <p>
+    ImmoDossier v{{ version }} – selbst gehostetes Werkzeug ohne Gewähr.
+    Kein Abruf kommerzieller Portale; Daten nutzereigen. Keine Rechtsberatung
+    – jeder Nutzer haftet selbst (siehe LEGAL.md im Repository).
+  </p>
+</footer>
+</body>
+</html>

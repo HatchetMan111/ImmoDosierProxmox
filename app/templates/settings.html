@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Einstellungen</h1>
+
+<section class="panel">
+  <h2>Benachrichtigungen (Apprise)</h2>
+  <p class="muted">
+    Eine URL pro Zeile – alles vom Nutzer selbst eingerichtet, lokal.
+    Beispiele: <code>ntfy://mein-ntfy-server/immoodossier</code> ·
+    <code>mailto://user:pass@smtp.example.com/empfaenger@example.com</code>
+  </p>
+  <form method="post" action="/settings">
+    <label class="full">Kanal-URLs
+      <textarea name="notify_urls" rows="4">{{ notify_urls }}</textarea>
+    </label>
+
+    <h2>Crawler &amp; Enrichment</h2>
+    <div class="grid-form">
+      <label>Crawl-Intervall (Minuten, min. 5)
+        <input name="crawl_interval_minutes" value="{{ crawl_interval_minutes }}" inputmode="numeric">
+      </label>
+      <label>Kaufnebenkosten (%)
+        <input name="kaufnebenkosten_pct" value="{{ kaufnebenkosten_pct }}" inputmode="decimal">
+      </label>
+      <label class="check">
+        <input type="checkbox" name="enrich_enabled" value="1"
+               {% if enrich_enabled %}checked{% endif %}> Enrichment aktiv
+      </label>
+    </div>
+
+    <h2>Link-Vorlagen (Deep-Links zu Geo-/Open-Data-Portalen)</h2>
+    <p class="muted">Eine pro Zeile: <code>Name|URL</code> – Platzhalter:
+      <code>{address} {zip} {city} {lat} {lon}</code>. Es wird nicht abgerufen,
+      nur verlinkt (Nutzungsbedingungen der Zielportale liegen beim Nutzer).</p>
+    <label class="full">
+      <textarea name="link_templates" rows="6">{{ link_templates }}</textarea>
+    </label>
+    <button>Speichern</button>
+  </form>
+  <form method="post" action="/settings/notify/test" class="inline">
+    <button class="btn">Testbenachrichtigung senden</button>
+  </form>
+</section>
+{% endblock %}

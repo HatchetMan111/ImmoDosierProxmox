@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Dashboard</h1>
+
+<section class="cards">
+  <div class="card"><span class="num">{{ obj_count }}</span>Objekte</div>
+  <div class="card"><span class="num">{{ auc_count }}</span>ZVG-Einträge</div>
+  <div class="card"><span class="num">{{ sub_count }}</span>Abos</div>
+  <div class="card"><span class="num">{{ pending_alerts }}</span>Alerts offen</div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Neueste ZVG-Bekanntmachungen</h2>
+    <a class="btn" href="/zvg">Zum Monitor →</a>
+  </div>
+  {% if latest_auctions %}
+  <table>
+    <tr><th>Aktenzeichen</th><th>Gericht</th><th>Termin</th><th>Verkehrswert</th><th>Gesehen</th></tr>
+    {% for a in latest_auctions %}
+    <tr>
+      <td>{{ a.aktenzeichen }}</td>
+      <td>{{ a.court or "–" }}</td>
+      <td>{{ a.auction_date or "–" }}</td>
+      <td>{{ "{:,.0f}".format(a.verkehrswert) + " €" if a.verkehrswert else "–" }}</td>
+      <td>{{ a.first_seen.strftime("%d.%m.%Y %H:%M") if a.first_seen }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Noch keine Einträge. Abo auf der <a href="/zvg">ZVG-Seite</a> anlegen.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Letzte Alerts</h2>
+  {% if latest_alerts %}
+  <ul class="alerts">
+    {% for al in latest_alerts %}
+    <li>{{ al.message }} <span class="muted">– {{ al.sent_at.strftime("%d.%m. %H:%M") if al.sent_at else "wartet auf Versand" }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">Keine Alerts bisher.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Kürzlich angelegte Objekte</h2>
+  {% if latest_objects %}
+  <ul>
+    {% for o in latest_objects %}
+    <li><a href="/objects/{{ o.id }}">{{ o.title }}</a> <span class="muted">{{ o.city or "" }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Noch keine Objekte – <a href="/objects">neu anlegen</a> oder <a href="/import">importieren</a>.</p>
+  {% endif %}
+</section>
+{% endblock %}

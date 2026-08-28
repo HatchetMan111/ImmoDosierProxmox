@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>ZVG-Monitor</h1>
+
+<section class="panel">
+  <h2>Abo anlegen</h2>
+  <form method="post" action="/zvg/subscriptions" class="row-form">
+    <label>Typ
+      <select name="kind">
+        <option value="bundesland">Bundesland (ganze Terminliste)</option>
+        <option value="gericht">Gericht (Format: Bundesland:Gericht)</option>
+      </select>
+    </label>
+    <label>Wert <input name="value" placeholder="z. B. Bayern oder Bayern:AG München" required></label>
+    <button>Abo anlegen</button>
+  </form>
+  <p class="muted">
+    Abruf respektvoll: Rate-Limit 1,5 s, eigene User-Agent-Kennung,
+    robots.txt, Deduplizierung. Nur öffentliche Bekanntmachungen der Gerichte.
+  </p>
+  <form method="post" action="/zvg/crawl-all" class="inline">
+    <button class="btn">Alle Abos jetzt crawlen (Hintergrund)</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Abos ({{ subs|length }})</h2>
+  {% if subs %}
+  <table>
+    <tr><th>Typ</th><th>Wert</th><th>Letzter Crawl</th><th>Funde</th><th>Status</th><th></th></tr>
+    {% for s in subs %}
+    <tr>
+      <td>{{ s.kind }}</td>
+      <td>{{ s.value }}</td>
+      <td>{{ s.last_crawled_at.strftime("%d.%m. %H:%M") if s.last_crawled_at else "nie" }}</td>
+      <td>{{ s.last_result_count if s.last_result_count is not none else 0 }}</td>
+      <td>
+        {% if s.last_error %}<span class="badge err-badge" title="{{ s.last_error }}">Fehler</span>
+        {% else %}<span class="badge ok-badge">ok</span>{% endif %}
+      </td>
+      <td class="actions">
+        <form method="post" action="/zvg/subscriptions/{{ s.id }}/crawl" class="inline">
+          <button class="btn small">Jetzt crawlen</button>
+        </form>
+        <form method="post" action="/zvg/subscriptions/{{ s.id }}/delete" class="inline">
+          <button class="btn small danger">Entfernen</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Noch keine Abos. Beispiel: <code>Bundesland</code> = „Bayern",
+  <code>Gericht</code> = „Bayern:AG München".</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Bekanntmachungen ({{ auctions|length }})</h2>
+  {% if auctions %}
+  <table>
+    <tr><th>Aktenzeichen</th><th>Gericht</th><th>Termin</th><th>Verkehrswert</th><th>Kurzinfo</th></tr>
+    {% for a in auctions %}
+    <tr>
+      <td>{{ a.aktenzeichen }}</td>
+      <td>{{ a.court or "–" }}</td>
+      <td>{{ a.auction_date or "–" }}</td>
+      <td>{{ "{:,.0f}".format(a.verkehrswert) + " €" if a.verkehrswert else "–" }}</td>
+      <td class="snippet">{{ a.address_snippet[:120] if a.address_snippet }}…</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Noch keine Funde.</p>
+  {% endif %}
+</section>
+{% endblock %}

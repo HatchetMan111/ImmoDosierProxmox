@@ -1,0 +1,104 @@
+"""Datenbank-Setup, Session-Handling und Settings-Store."""
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import contextmanager
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app import config
+from app.models import Base, utcnow
+
+log = logging.getLogger("immoodossier.db")
+
+engine = create_engine(
+    f"sqlite:///{config.DB_PATH}",
+    connect_args={"check_same_thread": False},
+    future=True,
+)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+
+def init_db() -> None:
+    config.ensure_dirs()
+    Base.metadata.create_all(engine)
+    _seed_defaults()
+    log.info("Datenbank bereit: %s", config.DB_PATH)
+
+
+@contextmanager
+def session_scope() -> Session:
+    s = SessionLocal()
+    try:
+        yield s
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+# --------------------------------------------------------------------------
+# Settings-Store (JSON-Werte, Web-UI-pflegbar)
+# --------------------------------------------------------------------------
+
+DEFAULT_SETTINGS: dict = {
+    "notify_urls": [],            # z. B. "ntfy://host/topic", "mailto://..."
+    "crawl_interval_minutes": config.CRAWL_INTERVAL_MINUTES,
+    "enrich_enabled": True,
+    "respect_robots_txt": config.RESPECT_ROBOTS_TXT,
+    "link_templates": [
+        {"name": "Lärm-Mapper (UBA)", "url": "https://www.laermmapper.de/"},
+        {
+            "name": "Hochwasser-Assistenz (BfG)",
+            "url": "https://www.hochwasser-assistenz.de/",
+        },
+        {
+            "name": "Klima-Indikatoren (UBA)",
+            "url": "https://www.umweltbundesamt.de/daten/klima",
+        },
+        {
+            "name": "Mietspiegel-Suche",
+            "url": "https://duckduckgo.com/?q=Mietspiegel+{city}",
+        },
+        {
+            "name": "Regionaldatenbank",
+            "url": "https://www.regionalstatistik.de/",
+        },
+    ],
+    "kaufnebenkosten_pct": 10.0,
+}
+
+
+def _seed_defaults() -> None:
+    from app.models import Setting  # lokaler Import vermeidet Zyklen
+
+    with session_scope() as s:
+        for key, value in DEFAULT_SETTINGS.items():
+            if s.execute(select(Setting).where(Setting.key == key)).scalar_one_or_none() is None:
+                s.add(Setting(key=key, value_json=json.dumps(value)))
+
+
+def get_setting(key: str, default=None):
+    from app.models import Setting
+
+    with session_scope() as s:
+        row = s.execute(select(Setting).where(Setting.key == key)).scalar_one_or_none()
+        if row is None:
+            return DEFAULT_SETTINGS.get(key, default)
+        return json.loads(row.value_json)
+
+
+def set_setting(key: str, value) -> None:
+    from app.models import Setting
+
+    with session_scope() as s:
+        row = s.execute(select(Setting).where(Setting.key == key)).scalar_one_or_none()
+        if row is None:
+            s.add(Setting(key=key, value_json=json.dumps(value)))
+        else:
+            row.value_json = json.dumps(value)
+            row.updated_at = utcnow()

@@ -1,0 +1,25 @@
+[Unit]
+Description=ImmoDossier – ZVG-Monitor & Objekt-Dossier
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=immodossier
+Group=immodossier
+WorkingDirectory=/opt/immodossier
+ExecStart=/opt/immodossier/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=IMMO_DATA_DIR=/opt/immodossier/data
+
+# Härtung (LXC-kompatibel)
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/immodossier/data
+
+[Install]
+WantedBy=multi-user.target

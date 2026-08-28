@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Laufzeitdaten (lokal, nie committen)
+data/
+*.db
+*.db-journal
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Install-Logs
+*.install.log

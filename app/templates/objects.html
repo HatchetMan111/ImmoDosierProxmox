@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Objekte</h1>
+
+<section class="panel">
+  <h2>Neues Objekt</h2>
+  <form method="post" action="/objects" class="grid-form">
+    <label>Titel* <input name="title" required></label>
+    <label>Straße <input name="street"></label>
+    <label>PLZ <input name="zip_code" size="6"></label>
+    <label>Ort <input name="city"></label>
+    <label>Objekttyp <input name="property_type" placeholder="ETW / EFH / MFH …"></label>
+    <label>Kaufpreis (€) <input name="price" inputmode="decimal"></label>
+    <label>Kaltmiete (€/Monat) <input name="rent_monthly" inputmode="decimal"></label>
+    <label>Verkehrswert (€) <input name="traffic_value" inputmode="decimal"></label>
+    <label class="full">Adresse (alternativ zu Straße/PLZ/Ort) <input name="address"></label>
+    <label class="full">Notizen <textarea name="notes" rows="2"></textarea></label>
+    <button class="full">Anlegen</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Bestand ({{ objects|length }})</h2>
+  {% if objects %}
+  <table>
+    <tr><th>Titel</th><th>Ort</th><th>Typ</th><th>Kaufpreis</th><th>Verkehrswert</th><th>Status</th></tr>
+    {% for o in objects %}
+    <tr>
+      <td><a href="/objects/{{ o.id }}">{{ o.title }}</a></td>
+      <td>{{ o.city or "–" }}</td>
+      <td>{{ o.property_type or "–" }}</td>
+      <td>{{ "{:,.0f}".format(o.price) + " €" if o.price else "–" }}</td>
+      <td>{{ "{:,.0f}".format(o.traffic_value) + " €" if o.traffic_value else "–" }}</td>
+      <td><span class="badge">{{ o.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Noch keine Objekte vorhanden.</p>
+  {% endif %}
+</section>
+{% endblock %}

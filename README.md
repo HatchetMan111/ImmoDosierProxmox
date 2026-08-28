@@ -1,0 +1,151 @@
+# ImmoDossier
+
+**Selbst gehostetes Objekt-Dossier & Zwangsversteigerungs-Monitor** –
+local-first, ein LXC-Container auf Proxmox, ein Einzeiler-Installation.
+
+---
+
+## ⚠️ Rechtliches zuerst
+
+> Dieses Repository liefert **nur technische Möglichkeiten**. Jede/r Nutzer:in
+> nutzt die Software in **ausschließlich eigener Verantwortung** und haftet
+> selbst für Abrufe, Datenverwendung und daraus abgeleitete Entscheidungen.
+> **Keine Rechtsberatung.** Details: [LEGAL.md](LEGAL.md) – bitte vorher lesen.
+
+Kurzgefasst:
+
+- **ZVG** (amtliche Bekanntmachungen der Amtsgerichte): respektvoller Abruf –
+  Rate-Limit (1,5 s), eigene User-Agent-Kennung, robots.txt, Deduplizierung.
+- **Kommerzielle Portale (ImmoScout24 & Co.) werden NICHT gescraped.**
+  Es gibt nur einen manuellen Import selbst gelieferter Daten (JSON/CSV).
+- Open-Data-Dienste (Nominatim, Overpass) werden rate-limitiert; Deep-Links
+  zu Risiko-/Geoportalen sind reine Links – es wird nichts abgerufen.
+- Alle Daten bleiben lokal (SQLite im Container), keine Cloud, keine
+  Übermittlung an den Betreiber dieses Repos.
+
+---
+
+## Was es tut
+
+| Feature | Beschreibung |
+|---|---|
+| **ZVG-Monitor** | Abos auf Bundesländer oder einzelne Gerichte (`Bayern:AG München`); automatischer Crawl im Hintergrund, Deduplizierung |
+| **Alerts** | Regelbasiert (neue Bekanntmachung u. a.), Versand als Digest via **ntfy** und/oder **E-Mail** (Apprise) |
+| **Objekt-Dossier** | Geokodierung (Nominatim/OSM) → Umkreis-Analyse (Overpass: ÖPNV, Schulen, Einkauf …) → Deep-Links (Lärm-, Hochwasser-, Klima-Portale) → Rechnung |
+| **Rechnung** | Mietrendite (inkl. Kaufnebenkosten), Mietmultiplikator, Abweichung Preis ↔ Verkehrswert |
+| **Import** | Eigene Objektdaten als JSON oder CSV einfügen; Aktenzeichen verknüpft mit ZVG-Einträgen |
+| **Web UI** | Dashboard, Objektverwaltung, ZVG-Liste, Import, Einstellungen – Jinja2 + CSS, komplett lokal |
+
+## Installation (Einzeiler auf dem Proxmox-Host)
+
+```bash
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/install/immodossier.sh)"
+```
+
+- Erstellt selbstständig einen **unprivilegierten LXC** (Debian 12,
+  Standard: 2 vCPU / 2 GB RAM / 8 GB Disk, `onboot=1`, `nesting=1`).
+- CTID und Ressourcen interaktiv wählbar; unbeaufsichtigt mit `HEADLESS=1`:
+
+```bash
+HEADLESS=1 CTID=110 bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/install/immodossier.sh)"
+```
+
+- **Idempotent:** erneuter Lauf = sauberes Update (Daten in `/opt/immodossier/data` bleiben).
+
+Am Ende erscheint die finale URL, z. B.:
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│  ImmoDossier installiert – CT 110 (immodossier)
+│
+│  Web UI : http://192.168.1.50:8080
+│  Health : http://192.168.1.50:8080/healthz
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### Erste Schritte in der Web-UI
+
+1. **ZVG-Monitor** → Abo anlegen (z. B. `Bundesland` = `Bayern` oder
+   `Gericht` = `Bayern:AG München`) → „Jetzt crawlen".
+2. **Einstellungen** → Notify-URL hinterlegen (z. B. `ntfy://server/topic`
+   oder `mailto://user:pass@smtp/empfaenger@x.de`) → „Testbenachrichtigung senden".
+3. **Objekte** → Objekt anlegen → „Dossier aktualisieren".
+
+## Update / Deinstallation / Verifikation
+
+```bash
+# Update (idempotent, Daten bleiben):
+CTID=110 bash install/update.sh
+
+# Verifikation inkl. Reboot-Test (Installation → reboot → Web UI wieder da):
+CTID=110 bash install/verify.sh
+CTID=110 bash install/verify.sh --reboot
+
+# Deinstallation:
+CTID=110 SCOPE=app bash install/uninstall.sh   # nur App + Daten im CT
+CTID=110 SCOPE=ct  bash install/uninstall.sh   # kompletter Container
+```
+
+## Fehlerdiagnose (vollständige Fehlerkette)
+
+- Install-Script: loggt alles nach `/tmp/immodossier-install.log` und gibt bei
+  Fehlern **Zeile, Befehl, Exit-Code + Log-Auszug** aus.
+  Verbose: `DEBUG=1` (bash -x).
+- App-Logs im Container: `pct exec <CTID> journalctl -u immodossier.service -n 100 --no-pager`
+- App-Datei-Log: `/opt/immodossier/data/app.log` (rotierend, mit Tracebacks)
+- Enrichment-Fehler pro Schritt sichtbar als Dossier-Item vom Typ `error`.
+
+## Architektur
+
+```
+install/immodossier.sh      Proxmox-Host: erstellt LXC (pct), pusht Installer
+ct/immodossier.sh           im CT: apt, venv, systemd, Verify  (idempotent)
+contrib/immodossier.service systemd: Restart=always, After=network-online.target
+app/
+  main.py                   FastAPI + Jinja2 (Web UI, /healthz)
+  config.py                 IMMO_*-Env, Defaults
+  database.py / models.py   SQLite (SQLAlchemy): objects, auctions,
+                            dossier_items, subscriptions, alert_rules, ...
+  scheduler.py              APScheduler: ZVG-Crawl (Intervall), Digest 08:00 UTC
+  services/
+    http.py                 Rate-Limiter, UA, robots.txt-Cache
+    zvg.py                  ZVG-Fetcher + Heuristik-Parser + DB-Sync
+    geocode.py              Nominatim (1 req/s, Cache am Objekt)
+    enrich_radius.py        Overpass-Umkreisanalyse
+    enrich_links.py         konfigurierbare Deep-Link-Vorlagen
+    calc.py                 Rendite / Multiplikator / Abweichung
+    import_portal.py        JSON/CSV-Nutzerimport (kein Scraping!)
+    notify.py               Apprise (ntfy/SMTP), Alert-Queue
+    enrichment.py           Orchestrator (Fehler pro Schritt dokumentiert)
+tests/                      pytest: Parser-Fixtures, Calc, Import, Web-Smoke
+```
+
+**Datenquellen:** zvg-portal.de (amtliche Bekanntmachungen) · Nominatim/Overpass
+(ODbL, © OpenStreetMap-Mitwirkende) · Deep-Links zu UBA, BfG, DWD & Co.
+Alle optional konfigurierbar (`IMMO_NOMINATIM_BASE`, `IMMO_OVERPASS_URL`, …),
+daher auch mit eigenen/self-hosted Instanzen nutzbar.
+
+## Entwicklung
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -q                      # 31 Tests
+bash -n install/*.sh ct/*.sh && shellcheck -S warning install/*.sh ct/*.sh
+IMMO_PORT=8091 uvicorn app.main:app --reload   # Web UI lokal
+```
+
+CI (.github/workflows/ci.yml): pytest + bash -n + ShellCheck bei jedem Push.
+
+### Grenzen (ehrlich)
+
+- Die ZVG-Landesportale ändern gelegentlich ihr HTML – der Parser arbeitet
+  mit Heuristiken (Aktenzeichen-/Datums-/Verkehrswert-Muster) und Fehlern
+  in `subscriptions.last_error`; neue Formate → Fixture + Parser ergänzen.
+- Die meisten Bundesland-Portale listen Termine gerichteweise; das
+  Gericht-Abo filtert per Teilstring auf Gericht/Adresse im Text.
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE). Nutzung auf eigene Verantwortung, siehe
+[LEGAL.md](LEGAL.md).

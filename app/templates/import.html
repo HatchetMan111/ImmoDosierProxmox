@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Import</h1>
+
+<section class="panel">
+  <h2>Daten einfügen (Nutzer-Import)</h2>
+  <p class="hint">
+    Diese Software <strong>scrapet keine Portale</strong>. Du fügst hier selbst
+    gelieferte Daten ein (z. B. aus deiner eigenen Recherche). Erlaubte
+    Schlüssel: <code>titel, adresse, strasse, plz, stadt, typ, preis,
+    kaltmiete, verkehrswert, aktenzeichen, url, notizen, status</code>
+    (englische Varianten wie <code>title, address, price</code> funktionieren auch).
+  </p>
+  <form method="post" action="/import">
+    <textarea name="payload" rows="12" placeholder='JSON-Beispiel:
+[
+  {
+    "titel": "ETW Musterstraße 1",
+    "strasse": "Musterstraße 1",
+    "plz": "80331",
+    "stadt": "München",
+    "typ": "ETW",
+    "preis": 320000,
+    "kaltmiete": 950,
+    "verkehrswert": 350000,
+    "aktenzeichen": "17 K 1234/24"
+  }
+]
+
+CSV-Beispiel:
+titel;stadt;preis;kaltmiete
+ETW Beispielort;Augsburg;280000;820'></textarea>
+    <button>Importieren</button>
+  </form>
+</section>
+{% endblock %}
