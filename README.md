@@ -95,6 +95,20 @@ CTID=110 SCOPE=ct  bash install/uninstall.sh   # kompletter Container
 - App-Datei-Log: `/opt/immodossier/data/app.log` (rotierend, mit Tracebacks)
 - Enrichment-Fehler pro Schritt sichtbar als Dossier-Item vom Typ `error`.
 
+### Häufige Installationsprobleme
+
+| Symptom | Ursache | Fix |
+|---|---|---|
+| `Could not resolve host: codeload.github.com` im CT | DNS des Containers löst nicht alle Domains auf | Entweder `PCT_DNS=8.8.8.8` beim Einzeiler setzen oder einfach neu ausführen: der Installer lädt den Quellcode **auf dem Host** (hat meist Internet) und pusht ihn in den CT |
+| apt-Pakete langsam/fehlerhaft | temporäres Spiegel-Problem | erneuter Lauf (idempotent) |
+| `Web-UI vom Host nicht erreichbar` | Firewall/Netz | `pct exec <CTID> curl -v localhost:8080/healthz` im CT testen, dann vom Host auf die CT-IP |
+
+Einzeiler mit erzwungenem DNS:
+
+```bash
+PCT_DNS=8.8.8.8 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/ImmoDosierProxmox/main/install/immodossier.sh)"
+```
+
 ## Architektur
 
 ```

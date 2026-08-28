@@ -37,6 +37,7 @@ PCT_STORAGE="${PCT_STORAGE:-local-lvm}"
 PCT_TEMPLATE_STORAGE="${PCT_TEMPLATE_STORAGE:-local}"
 PCT_BRIDGE="${PCT_BRIDGE:-vmbr0}"
 PCT_NET="${PCT_NET:-dhcp}"
+PCT_DNS="${PCT_DNS:-}"                 # optional: DNS im CT erzwingen, z. B. 8.8.8.8
 REPO="${REPO:-HatchetMan111/ImmoDosierProxmox}"
 BRANCH="${BRANCH:-main}"
 HEADLESS="${HEADLESS:-0}"
@@ -65,7 +66,8 @@ on_error() {
   echo "--- Log-Auszug (${LOG_FILE}, letzte 40 Zeilen) ---"
   tail -n 40 "${LOG_FILE}" | sed 's/^/    /' || true
   echo "─────────────────────────────────────────────────────────────────────────"
-  echo "Fehlerdiagnose:  bash -x $0 2>&1 | tee /tmp/${APP}-debug.log"
+  echo "Fehlerdiagnose (Shell): DEBUG=1 bash install/immodossier.sh 2>&1 | tee /tmp/${APP}-debug.log"
+  echo "Vollständiges Log: ${LOG_FILE}"
   echo "Container-Logs:  pct exec <CTID> journalctl -u ${APP} -n 100 --no-pager"
   exit "${exit_code}"
 }
@@ -175,6 +177,10 @@ fi
 if [ "$(pct status "${CTID}" | awk '{print $2}')" != "running" ]; then
   pct start "${CTID}"
 fi
+if [ -n "${PCT_DNS}" ]; then
+  pct set "${CTID}" --nameserver "${PCT_DNS}"
+  info "DNS im CT erzwungen: ${PCT_DNS}"
+fi
 info "CT ${CTID} läuft"
 
 # --- 5. Netz abwarten --------------------------------------------------------
@@ -184,20 +190,55 @@ for _ in $(seq 1 30); do
   if pct exec "${CTID}" -- getent hosts deb.debian.org >/dev/null 2>&1; then NET_OK=1; break; fi
   sleep 2
 done
-[ "${NET_OK}" -eq 1 ] || die "Container hat kein Netz – Bridge/DHCP prüfen (pct config ${CTID})"
-info "Netzwerk ok"
+if [ "${NET_OK}" -ne 1 ]; then
+  echo "--- /etc/resolv.conf im CT ---"
+  pct exec "${CTID}" -- cat /etc/resolv.conf 2>/dev/null || true
+  die "Container hat kein Netz – Bridge/DHCP prüfen oder mit PCT_DNS=8.8.8.8 neu ausführen"
+fi
+info "DNS (debian) ok"
 
-# --- 6. Installer in den Container bringen + ausführen -----------------------
+# PyPI für pip ebenfalls vorab prüfen (spart späte, kryptische pip-Fehler)
+if ! pct exec "${CTID}" -- getent hosts pypi.org >/dev/null 2>&1; then
+  echo "--- /etc/resolv.conf im CT ---"
+  pct exec "${CTID}" -- cat /etc/resolv.conf 2>/dev/null || true
+  die "DNS im CT löst pypi.org NICHT auf – pip würde scheitern. Fix: PCT_DNS=8.8.8.8 setzen und neu ausführen"
+fi
+info "DNS (pypi) ok"
+
+# --- 6. Installer + Quellcode in den Container bringen, ausführen ------------
+# Quellcode wird bewusst auf dem HOST geladen (der Host hat nachweislich
+# Internet – er hat dieses Script gerade geladen) und per pct push in den CT
+# gebracht. So ist der Install unabhängig vom DNS des Containers.
 step "${APP_LABEL} im Container installieren"
 pct push "${CTID}" "${CT_SCRIPT}" "/tmp/${APP}-ct.sh" --perms 755 >/dev/null
+
+TAR_LOCAL="/tmp/${APP}-source.tar.gz"
 if [ -n "${LOCAL_TAR}" ]; then
-  pct push "${CTID}" "${LOCAL_TAR}" "/tmp/${APP}-source.tar.gz" >/dev/null
-  pct exec "${CTID}" -- env REPO="${REPO}" BRANCH="${BRANCH}" IMMO_PORT="${PORT}" \
-    IMMO_LOCAL_TAR="/tmp/${APP}-source.tar.gz" bash "/tmp/${APP}-ct.sh"
+  cp "${LOCAL_TAR}" "${TAR_LOCAL}"
+  info "Quell-TGZ (lokal): ${LOCAL_TAR}"
 else
-  pct exec "${CTID}" -- env REPO="${REPO}" BRANCH="${BRANCH}" IMMO_PORT="${PORT}" \
-    bash "/tmp/${APP}-ct.sh"
+  TAR_URLS=(
+    "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}"
+    "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+  )
+  TAR_OK=0
+  for url in "${TAR_URLS[@]}"; do
+    echo "  ⮂ Download auf dem Host: ${url}"
+    if curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 \
+         -o "${TAR_LOCAL}" "${url}"; then
+      TAR_OK=1
+      break
+    fi
+  done
+  if [ "${TAR_OK}" -ne 1 ]; then
+    die "Quellcode-Download auf dem HOST fehlgeschlagen (codeload.github.com + github.com). Internet/DNS des Hosts prüfen – oder manuell: IMMO_LOCAL_TAR=/pfad/immo-dossier.tar.gz bash $0"
+  fi
+  info "Quell-TGZ geladen ($(du -h "${TAR_LOCAL}" | cut -f1))"
 fi
+pct push "${CTID}" "${TAR_LOCAL}" "/tmp/${APP}-source.tar.gz" >/dev/null
+
+pct exec "${CTID}" -- env REPO="${REPO}" BRANCH="${BRANCH}" IMMO_PORT="${PORT}" \
+  IMMO_LOCAL_TAR="/tmp/${APP}-source.tar.gz" bash "/tmp/${APP}-ct.sh"
 
 # --- 7. Verifikation vom Host -------------------------------------------------
 step "Verifikation vom Host"

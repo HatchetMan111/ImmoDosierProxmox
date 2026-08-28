@@ -35,6 +35,10 @@ LOCAL_TAR="${IMMO_LOCAL_TAR:-}"
 
 LOG_FILE="/tmp/${APP}-install.log"
 
+# Locale-Defaults (verhindert apt-listchanges/perl-Warnungen im minimalen LXC)
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+export LANG="${LANG:-C.UTF-8}"
+
 # --- Logging: Konsole + Datei (für vollständige Fehlerkette) ---------------
 exec > >(tee -a "${LOG_FILE}") 2>&1
 
@@ -86,9 +90,23 @@ if [ -n "${LOCAL_TAR}" ]; then
   TAR_PATH="${LOCAL_TAR}"
 else
   TAR_PATH="/tmp/${APP}-source.tar.gz"
-  TAR_URL="https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}"
-  if ! curl -fsSL --max-time 60 -o "${TAR_PATH}" "${TAR_URL}"; then
-    die "Download fehlgeschlagen: ${TAR_URL} (REPO-Platzhalter gesetzt? Dann REPO=BENUTZER/REPO setzen)"
+  TAR_URLS=(
+    "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}"
+    "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+  )
+  TAR_OK=0
+  for tar_url in "${TAR_URLS[@]}"; do
+    echo "  ⮂ Download: ${tar_url}"
+    if curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 \
+         -o "${TAR_PATH}" "${tar_url}"; then
+      TAR_OK=1
+      break
+    fi
+  done
+  if [ "${TAR_OK}" -ne 1 ]; then
+    echo "--- /etc/resolv.conf ---"
+    cat /etc/resolv.conf 2>/dev/null || true
+    die "Download fehlgeschlagen (${REPO}@${BRANCH}). DNS prüfen – beim Host-Installer wird die Quelle automatisch auf dem Proxmox-Host geladen und in den CT gepusht."
   fi
 fi
 
