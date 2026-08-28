@@ -10,7 +10,7 @@
 set -euo pipefail
 
 APP="immodossier"
-REPO="${REPO:-USER/immo-dossier}"
+REPO="${REPO:-HatchetMan111/ImmoDosierProxmox}"
 BRANCH="${BRANCH:-main}"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
 

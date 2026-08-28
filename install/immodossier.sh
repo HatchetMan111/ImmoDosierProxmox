@@ -3,7 +3,7 @@
 # ImmoDossier – Proxmox-VE-Installer (Community-Scripts-Stil, self-contained)
 # ----------------------------------------------------------------------------
 # Einzeiler auf dem Proxmox-Host:
-#   bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/install/immodossier.sh)"
+#   bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/ImmoDosierProxmox/main/install/immodossier.sh)"
 #
 # Erstellt selbstständig einen unprivilegierten LXC (Debian 12) und installiert
 # ImmoDossier samt systemd-Service. Idempotent: erneut ausführen = Update.
@@ -19,7 +19,7 @@
 #   PCT_TEMPLATE_STORAGE=local  Storage für Debian-Template
 #   PCT_BRIDGE=vmbr0         Netzwerk-Bridge
 #   PCT_NET=dhcp             IP (dhcp oder z. B. 192.168.1.50/24,gw=192.168.1.1)
-#   REPO=USER/immo-dossier   GitHub-Repo
+#   REPO=HatchetMan111/ImmoDosierProxmox   GitHub-Repo
 #   BRANCH=main              Branch
 #   HEADLESS=1               keine Prompts (Defaults/Env), für Testläufe
 #   DEBUG=1                  bash -x, vollständiges Log nach /tmp
@@ -37,7 +37,7 @@ PCT_STORAGE="${PCT_STORAGE:-local-lvm}"
 PCT_TEMPLATE_STORAGE="${PCT_TEMPLATE_STORAGE:-local}"
 PCT_BRIDGE="${PCT_BRIDGE:-vmbr0}"
 PCT_NET="${PCT_NET:-dhcp}"
-REPO="${REPO:-USER/immo-dossier}"
+REPO="${REPO:-HatchetMan111/ImmoDosierProxmox}"
 BRANCH="${BRANCH:-main}"
 HEADLESS="${HEADLESS:-0}"
 DEBUG="${DEBUG:-0}"

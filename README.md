@@ -39,7 +39,7 @@ Kurzgefasst:
 ## Installation (Einzeiler auf dem Proxmox-Host)
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/install/immodossier.sh)"
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/ImmoDosierProxmox/main/install/immodossier.sh)"
 ```
 
 - Erstellt selbstständig einen **unprivilegierten LXC** (Debian 12,
@@ -47,7 +47,7 @@ bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/
 - CTID und Ressourcen interaktiv wählbar; unbeaufsichtigt mit `HEADLESS=1`:
 
 ```bash
-HEADLESS=1 CTID=110 bash -c "$(wget -qLO - https://raw.githubusercontent.com/USER/immo-dossier/main/install/immodossier.sh)"
+HEADLESS=1 CTID=110 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/ImmoDosierProxmox/main/install/immodossier.sh)"
 ```
 
 - **Idempotent:** erneuter Lauf = sauberes Update (Daten in `/opt/immodossier/data` bleiben).

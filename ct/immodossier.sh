@@ -9,7 +9,7 @@
 # Idempotent: erneuter Lauf = sauberes Update (Daten in data/ bleiben).
 #
 # Umgebungsvariablen:
-#   REPO=USER/immo-dossier   GitHub-Repo (Standard: siehe unten)
+#   REPO=HatchetMan111/ImmoDosierProxmox   GitHub-Repo (Standard: siehe unten)
 #   BRANCH=main              Branch/Tag
 #   IMMO_LOCAL_TAR=/pfad.tar.gz  lokale Quell-TGZ statt Download (Dev/Test)
 #   IMMO_PORT=8080           Web-UI-Port
@@ -29,7 +29,7 @@ UNIT_SRC="/opt/${APP}/contrib/${SERVICE}"
 UNIT_DST="/etc/systemd/system/${SERVICE}"
 PORT="${IMMO_PORT:-8080}"
 
-REPO="${REPO:-USER/immo-dossier}"
+REPO="${REPO:-HatchetMan111/ImmoDosierProxmox}"
 BRANCH="${BRANCH:-main}"
 LOCAL_TAR="${IMMO_LOCAL_TAR:-}"
 

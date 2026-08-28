@@ -44,7 +44,7 @@ PORT = _int("IMMO_PORT", 8080)
 # --- Respektvoller Abruf (ZVG & Open-Data-Dienste) -----------------------
 USER_AGENT = os.getenv(
     "IMMO_USER_AGENT",
-    "ImmoDossier/0.1 (self-hosted single-user; https://github.com/USER/immo-dossier)",
+    "ImmoDossier/0.1 (self-hosted single-user; https://github.com/HatchetMan111/ImmoDosierProxmox)",
 )
 # Mindestabstand zwischen zwei HTTP-Anfragen an dieselbe Quelle (Sekunden)
 REQUEST_INTERVAL_SECONDS = _float("IMMO_REQUEST_INTERVAL", 1.5)
