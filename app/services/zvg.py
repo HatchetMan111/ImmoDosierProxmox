@@ -175,44 +175,85 @@ def _match_text(text: str | None, needle: str) -> bool:
     return needle.lower() in text.lower()
 
 
+def _norm_land(text: str | None) -> str:
+    """Normalisiert Bundesland-Namen für Toleranz-Matching
+    ('Baden-Württemberg' == 'BadenWürttemberg' == 'baden württemberg')."""
+    return re.sub(r"[^a-zäöüß]", "", (text or "").lower())
+
+
+def match_bundesland(text: str | None) -> str | None:
+    """Findet das kanonische Bundesland für (fast) beliebige Schreibweisen."""
+    needle = _norm_land(text)
+    if not needle:
+        return None
+    for land in BUNDESLAENDER:            # exakt (normalisiert)
+        if _norm_land(land) == needle:
+            return land
+    for land in BUNDESLAENDER:            # Präfix-Toleranz ("Baye", "Nordrhein")
+        canonical = _norm_land(land)
+        if canonical.startswith(needle) or needle.startswith(canonical):
+            return land
+    return None
+
+
 def _parse_abo_value(kind: str, value: str) -> tuple[str, str | None, list[str]]:
     """Parst den Abo-Wert. Rückgabe: (bundesland, gericht_filter, plz_liste).
 
-    Formate:
-      bundesland : "Bayern"
-      gericht    : "Bayern:AG München"
-      plz        : "Bayern:80331,86150"  (mehrere PLZ per Komma/Semikolon)
+    Tolerante Formate (Bundesland wird fuzzy-erkannt):
+      bundesland : "Bayern", "baden württemberg"
+      gericht    : "Bayern:AG München" | "Bayern, AG München" | "Bayern AG München"
+      plz        : "Bayern:80331,86150" | "Bayern 80331 86150" | "BadenWürttemberg 97993"
     """
     value = (value or "").strip()
+    if kind not in ("bundesland", "gericht", "plz"):
+        raise ValueError(f"Unbekannter Abo-Typ: {kind}")
+
     if kind == "bundesland":
         if not value:
-            raise ValueError("Bundesland-Abo: Namen angeben (z. B. 'Bayern')")
-        return value, None, []
+            raise ValueError("Bitte ein Bundesland angeben (z. B. 'Bayern')")
+        return (match_bundesland(value) or value), None, []
 
-    if ":" not in value:
+    land_part: str | None = None
+    spec: str | None = None
+
+    if ":" in value:
+        land_part, spec = (p.strip() for p in value.split(":", 1))
+    else:
+        # Tolerant: "Bayern 80331, 86150", "Bayern, AG München", "BadenWürttemberg 97993"
+        parts = re.split(r"[\s,;]+", value, maxsplit=1)
+        if len(parts) == 2 and match_bundesland(parts[0]):
+            land_part, spec = parts[0], parts[1].strip()
+
+    if land_part is None:
+        wanted = "das Gericht" if kind == "gericht" else "eine PLZ"
+        example = "AG München" if kind == "gericht" else "80331,86150"
         raise ValueError(
-            f"Abo-Format: '{value}' unvollständig. Erlaubt: "
-            f"'Bundesland:Gericht' (z. B. 'Bayern:AG München') oder "
-            f"'Bundesland:PLZ1,PLZ2' (z. B. 'Bayern:80331,86150')"
+            f"'{value}' ist unvollständig. Wähle im Formular ein Bundesland und "
+            f"trage {wanted} ein – oder tippe 'Bundesland:{example}'"
         )
-    land, spec = (p.strip() for p in value.split(":", 1))
-    if not land or not spec:
-        raise ValueError(
-            "Abo-Format: 'Bundesland:Gericht' oder 'Bundesland:PLZ1,PLZ2' verwenden"
+    if not spec:
+        missing = (
+            "Bitte ein Gericht angeben (z. B. 'AG München')"
+            if kind == "gericht"
+            else "Bitte mindestens eine PLZ angeben (z. B. '80331,86150')"
         )
+        raise ValueError(f"Bundesland '{land_part}' erkannt – aber {missing}")
+
+    land = match_bundesland(land_part) or land_part
+
     if kind == "gericht":
         return land, spec, []
-    if kind == "plz":
-        plz_list = [p.strip() for p in re.split(r"[,;\s]+", spec) if p.strip()]
-        if not plz_list:
-            raise ValueError("PLZ-Abo: mindestens eine PLZ angeben")
-        for plz in plz_list:
-            if not re.fullmatch(r"\d{4,5}", plz):
-                raise ValueError(
-                    f"Ungültige PLZ: '{plz}' – nur 4–5 Ziffern erlaubt"
-                )
-        return land, None, plz_list
-    raise ValueError(f"Unbekannter Abo-Typ: {kind}")
+
+    # kind == "plz"
+    plz_list = [p.strip() for p in re.split(r"[,;\s]+", spec) if p.strip()]
+    if not plz_list:
+        raise ValueError("Bitte mindestens eine PLZ angeben (z. B. '80331,86150')")
+    for plz in plz_list:
+        if not re.fullmatch(r"\d{4,5}", plz):
+            raise ValueError(
+                f"Ungültige PLZ: '{plz}' – nur 4–5 Ziffern erlaubt"
+            )
+    return land, None, plz_list
 
 
 def filter_by_plz(

@@ -168,7 +168,48 @@ def test_zvg_plz_subscription_validation():
             data={"kind": "gericht", "value": "Bayern"},
             follow_redirects=False,
         )
-        assert "Abo-Format" in unquote(incomplete.headers["location"])
+        assert "unvollständig" in unquote(incomplete.headers["location"])
+
+
+def test_zvg_subscription_structured_form_fields():
+    """Standard-Weg in der Web-UI: Auswahllisten, kein Format-Wissen nötig."""
+    with TestClient(app) as client:
+        # PLZ-Filter über Dropdown + PLZ-Feld
+        resp = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "plz", "land": "Baden-Württemberg", "plz": "97993, 80331"},
+            follow_redirects=False,
+        )
+        assert "Baden-Württemberg:97993,80331" in unquote(resp.headers["location"])
+
+        # Gericht über Dropdown + Gericht-Feld (anderes Gericht als im
+        # früheren Test, damit kein Duplicate entsteht – DB teilt sich)
+        resp = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "gericht", "land": "Bayern", "gericht": "AG Nürnberg"},
+            follow_redirects=False,
+        )
+        assert "Bayern:AG Nürnberg" in unquote(resp.headers["location"])
+
+        # fehlende PLZ -> verständlicher Fehler
+        resp = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "plz", "land": "Bayern", "plz": ""},
+            follow_redirects=False,
+        )
+        assert "mindestens eine PLZ" in unquote(resp.headers["location"])
+
+        # fehlendes Bundesland -> verständlicher Fehler
+        resp = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "plz", "land": "", "plz": "80331"},
+            follow_redirects=False,
+        )
+        assert "Bundesland auswählen" in unquote(resp.headers["location"])
+
+        page = client.get("/zvg")
+        assert "PLZ (mehrere mit Komma)" in page.text
+        assert "Baden-Württemberg" in page.text  # Dropdown gefüllt
 
 
 def test_sources_crud_and_validation():

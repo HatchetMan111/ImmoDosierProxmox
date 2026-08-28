@@ -256,12 +256,47 @@ def zvg_page(request: Request):
 
 
 @app.post("/zvg/subscriptions")
-def zvg_subscription_add(kind: str = Form(...), value: str = Form(...)):
+def zvg_subscription_add(
+    kind: str = Form(...),
+    value: str = Form(""),
+    land: str = Form(""),
+    gericht: str = Form(""),
+    plz: str = Form(""),
+):
+    """Akzeptiert zwei Wege:
+    1. Strukturiertes Formular (land + gericht/plz) – Standard in der Web-UI
+    2. Freitext `value` ("Bayern:80331,86150") – für API/Power-User
+    """
+    import re as _re
+
     from app.services.zvg import _parse_abo_value
 
+    kind = (kind or "").strip()
+    if kind not in ("bundesland", "gericht", "plz"):
+        return _redirect("/zvg", err="Ungültiger Abo-Typ")
+
+    if not value.strip():
+        land_name = (land or "").strip()
+        if not land_name:
+            return _redirect("/zvg", err="Bitte ein Bundesland auswählen")
+        if kind == "bundesland":
+            value = land_name
+        elif kind == "gericht":
+            gericht_name = (gericht or "").strip()
+            if not gericht_name:
+                return _redirect(
+                    "/zvg", err="Bitte ein Gericht angeben (z. B. 'AG München')"
+                )
+            value = f"{land_name}:{gericht_name}"
+        else:  # plz
+            plzs = [p for p in _re.split(r"[,;\s]+", (plz or "").strip()) if p]
+            if not plzs:
+                return _redirect(
+                    "/zvg", err="Bitte mindestens eine PLZ angeben (z. B. '80331,86150')"
+                )
+            value = f"{land_name}:{','.join(plzs)}"
+
     value = value.strip()
-    if kind not in ("bundesland", "gericht", "plz") or not value:
-        return _redirect("/zvg", err="Ungültiger Abo-Typ oder leerer Wert")
     try:
         _parse_abo_value(kind, value)
     except ValueError as exc:

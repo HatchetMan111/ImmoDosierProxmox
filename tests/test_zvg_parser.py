@@ -105,9 +105,30 @@ def test_parse_abo_value_formate():
     )
 
 
+def test_parse_abo_value_tolerant_ohne_doppelpunkt():
+    # "BadenWürttemberg 97993" – der reale Nutzer-Fall
+    assert _parse_abo_value("plz", "BadenWürttemberg 97993") == (
+        "Baden-Württemberg", None, ["97993"],
+    )
+    assert _parse_abo_value("plz", "Bayern 80331, 86150") == (
+        "Bayern", None, ["80331", "86150"],
+    )
+    assert _parse_abo_value("gericht", "Bayern, AG München") == (
+        "Bayern", "AG München", [],
+    )
+    assert _parse_abo_value("bundesland", "baden württemberg") == (
+        "Baden-Württemberg", None, [],
+    )
+
+
 def test_parse_abo_value_fehler():
     import pytest
 
-    for kind, value in [("gericht", "Bayern"), ("plz", "Bayern"), ("plz", "Bayern:80x")]:
+    for kind, value in [
+        ("gericht", "Bayern"),
+        ("plz", "Bayern"),
+        ("plz", "Bayern:80x"),
+        ("plz", "Hierzland 12345"),          # unbekanntes Bundesland
+    ]:
         with pytest.raises(ValueError):
             _parse_abo_value(kind, value)

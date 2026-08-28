@@ -5,26 +5,49 @@
 <section class="panel">
   <h2>Abo anlegen</h2>
   <form method="post" action="/zvg/subscriptions" class="row-form">
-    <label>Typ
-      <select name="kind">
-        <option value="plz">PLZ-Filter (empfohlen für Umkreise)</option>
-        <option value="bundesland">Bundesland (ganze Terminliste)</option>
-        <option value="gericht">Gericht (Bundesland:Gericht)</option>
+    <label>Was beobachten?
+      <select name="kind" id="sub-kind">
+        <option value="plz">PLZ-Filter (bestimmte Orte)</option>
+        <option value="bundesland">Ganzes Bundesland</option>
+        <option value="gericht">Bestimmtes Gericht</option>
       </select>
     </label>
-    <label>Wert <input name="value" placeholder="z. B. Bayern:80331,86150" required></label>
+    <label>Bundesland
+      <select name="land">
+        {% for b in bundeslaender %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+      </select>
+    </label>
+    <label id="field-plz">PLZ (mehrere mit Komma)
+      <input name="plz" placeholder="z. B. 97993, 80331" inputmode="numeric">
+    </label>
+    <label id="field-gericht" style="display:none">Gericht
+      <input name="gericht" placeholder="z. B. AG München">
+    </label>
     <button>Abo anlegen</button>
   </form>
   <p class="muted">
-    Formate: <code>Bayern:80331,86150</code> (nur Treffer, in deren Text diese PLZ vorkommt)
-    · <code>Bayern:AG München</code> (Gericht) · <code>Bayern</code> (ganzes Bundesland).
-    Abruf respektvoll: Rate-Limit 1,5 s, eigene User-Agent-Kennung, robots.txt,
-    Deduplizierung. Nur öffentliche Bekanntmachungen der Gerichte.
+    PLZ-Filter = nur Bekanntmachungen, in deren Text eine deiner PLZ vorkommt.
+    Kein Format nötig – alles hier sind nur Abkürzungen für Profis:
+    <code>Bayern:80331,86150</code> · <code>Bayern:AG München</code> · <code>Bayern</code>.
+    Abruf respektvoll: Rate-Limit 1,5 s, eigene Kennung, robots.txt, Dedupe.
   </p>
   <form method="post" action="/zvg/crawl-all" class="inline">
     <button class="btn">Alle Abos jetzt crawlen (Hintergrund)</button>
   </form>
 </section>
+<script>
+(function () {
+  var sel = document.getElementById('sub-kind');
+  if (!sel) return;
+  function sync() {
+    var k = sel.value;
+    document.getElementById('field-plz').style.display = (k === 'plz') ? '' : 'none';
+    document.getElementById('field-gericht').style.display = (k === 'gericht') ? '' : 'none';
+  }
+  sel.addEventListener('change', sync);
+  sync();
+})();
+</script>
 
 <section class="panel">
   <h2>Abos ({{ subs|length }})</h2>
