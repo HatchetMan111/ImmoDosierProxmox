@@ -53,6 +53,23 @@
 - Deep-Links zu Lärm-/Hochwasser-/Klima-Portalen sind konfigurierbare
   URL-Vorlagen; die Aufrufbedingungen der Zielportale gelten für den Nutzer.
 
+### 2.4 Eigene „Quellen" (Firecrawl / HTTP) – bewusst leer per Vorgabe
+
+- Die Software enthält **kein einziges vorkonfiguriertes Immobilienportal**
+  und keine portal-spezifische Auslese-Logik. Im Bereich „Quellen" legt
+  **der Nutzer selbst** fest, ob und welche Seiten er mit welchem Mittel
+  abfragt (Firecrawl mit eigenem API-Key oder direkter HTTP-Abruf).
+- Damit übernimmt der Nutzer die **volle Verantwortung** für:
+  Nutzungsbedingungen des Zielportals, Datenbankherstellerrecht (§ 87b UrhG),
+  Urheberrecht an den geholten Inhalten sowie die AGB des von ihm
+  eingesetzten Firecrawl-Dienstes. Beim Anlegen einer Quelle ist eine
+  ausdrückliche Bestätigung erforderlich.
+- Firecrawl-API-Keys werden ausschließlich **lokal** in der SQLite-Datenbank
+  gespeichert und nirgendwohin übermittelt.
+- Der mitgelieferte Extraktor ist generisch (JSON-LD/schema.org plus
+  heuristische Textmuster); die Qualität und Verwendung der Ergebnisse
+  liegt beim Nutzer.
+
 ## 3. Datenschutz
 
 - Die Software läuft **vollständig lokal**. Daten werden in einer

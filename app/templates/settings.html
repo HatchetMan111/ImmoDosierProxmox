@@ -29,9 +29,11 @@
     </div>
 
     <h2>Link-Vorlagen (Deep-Links zu Geo-/Open-Data-Portalen)</h2>
-    <p class="muted">Eine pro Zeile: <code>Name|URL</code> – Platzhalter:
-      <code>{address} {zip} {city} {lat} {lon}</code>. Es wird nicht abgerufen,
-      nur verlinkt (Nutzungsbedingungen der Zielportale liegen beim Nutzer).</p>
+    <p class="muted">Genau <strong>eine Vorlage pro Zeile</strong>:
+      <code>Name|URL</code> – die URL darf <strong>keine Leerzeichen</strong> enthalten
+      (Leerzeichen im Query-String bitte als <code>+</code> oder <code>%20</code>).
+      Platzhalter: <code>{address} {zip} {city} {lat} {lon}</code>. Es wird nicht
+      abgerufen, nur verlinkt.</p>
     <label class="full">
       <textarea name="link_templates" rows="6">{{ link_templates }}</textarea>
     </label>

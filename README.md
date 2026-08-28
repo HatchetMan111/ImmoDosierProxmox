@@ -29,12 +29,13 @@ Kurzgefasst:
 
 | Feature | Beschreibung |
 |---|---|
-| **ZVG-Monitor** | Abos auf Bundesländer oder einzelne Gerichte (`Bayern:AG München`); automatischer Crawl im Hintergrund, Deduplizierung |
+| **ZVG-Monitor** | Abos auf **PLZ-Filter** (`Bayern:80331,86150` – mehrere PLZ per Komma), Bundesländer oder Gerichte (`Bayern:AG München`); automatischer Crawl, Deduplizierung |
 | **Alerts** | Regelbasiert (neue Bekanntmachung u. a.), Versand als Digest via **ntfy** und/oder **E-Mail** (Apprise) |
-| **Objekt-Dossier** | Geokodierung (Nominatim/OSM) → Umkreis-Analyse (Overpass: ÖPNV, Schulen, Einkauf …) → Deep-Links (Lärm-, Hochwasser-, Klima-Portale) → Rechnung |
+| **Objekt-Dossier** | Geokodierung (Nominatim/OSM) → Umkreis-Analyse (Overpass: ÖPNV, Schulen, Einkauf …) → Deep-Links (Hochwasser, Lärm, Klima, Regionaldaten – verifizierte URLs) → Rechnung |
+| **Quellen (optional)** | Eigene Immobilienportale selbst definieren – per **Firecrawl** (eigenes Konto/API-Key, Eingabemaske in der Web-UI) oder respektvollem Direkt-HTTP. Generischer Extraktor (JSON-LD/schema.org + Heuristik). **Kein Portal vorkonfiguriert, Rechtsverantwortung beim Nutzer** (Bestätigungspflicht beim Anlegen, LEGAL.md) |
 | **Rechnung** | Mietrendite (inkl. Kaufnebenkosten), Mietmultiplikator, Abweichung Preis ↔ Verkehrswert |
 | **Import** | Eigene Objektdaten als JSON oder CSV einfügen; Aktenzeichen verknüpft mit ZVG-Einträgen |
-| **Web UI** | Dashboard, Objektverwaltung, ZVG-Liste, Import, Einstellungen – Jinja2 + CSS, komplett lokal |
+| **Web UI** | Dashboard, Objekte, ZVG-Monitor, Quellen, Import, Einstellungen – komplett lokal |
 
 ## Installation (Einzeiler auf dem Proxmox-Host)
 
@@ -65,11 +66,15 @@ Am Ende erscheint die finale URL, z. B.:
 
 ### Erste Schritte in der Web-UI
 
-1. **ZVG-Monitor** → Abo anlegen (z. B. `Bundesland` = `Bayern` oder
-   `Gericht` = `Bayern:AG München`) → „Jetzt crawlen".
+1. **ZVG-Monitor** → Abo anlegen. Empfohlen: **PLZ-Filter**, z. B.
+   `Bayern:80331,86150` (nur Bekanntmachungen, in deren Text diese PLZ vorkommt).
+   Alternativ `Bayern:AG München` (Gericht) oder `Bayern` (ganzes Bundesland).
 2. **Einstellungen** → Notify-URL hinterlegen (z. B. `ntfy://server/topic`
    oder `mailto://user:pass@smtp/empfaenger@x.de`) → „Testbenachrichtigung senden".
 3. **Objekte** → Objekt anlegen → „Dossier aktualisieren".
+4. Optional **Quellen**: eigene Portal-Abfragen per Firecrawl-API-Key oder
+   Direkt-HTTP anlegen (Bestätigung zur Eigenverantwortung nötig; Resultate
+   erscheinen als Objekte mit Status „quelle" + Rohdaten im Dossier).
 
 ## Update / Deinstallation / Verifikation
 
@@ -120,10 +125,14 @@ app/
   config.py                 IMMO_*-Env, Defaults
   database.py / models.py   SQLite (SQLAlchemy): objects, auctions,
                             dossier_items, subscriptions, alert_rules, ...
-  scheduler.py              APScheduler: ZVG-Crawl (Intervall), Digest 08:00 UTC
+  scheduler.py              APScheduler: ZVG-Crawl (Intervall), Digest 08:00 UTC,
+                            Quellen-Poll (interval_hours)
   services/
     http.py                 Rate-Limiter, UA, robots.txt-Cache
     zvg.py                  ZVG-Fetcher + Heuristik-Parser + DB-Sync
+                            (Abos: bundesland / gericht / PLZ-Filter)
+    sources.py              Nutzer-Quellen: Firecrawl/HTTP, generischer
+                            Extraktor (JSON-LD + Heuristik) – ohne Vorgaben
     geocode.py              Nominatim (1 req/s, Cache am Objekt)
     enrich_radius.py        Overpass-Umkreisanalyse
     enrich_links.py         konfigurierbare Deep-Link-Vorlagen

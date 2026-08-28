@@ -25,6 +25,7 @@ def init_db() -> None:
     config.ensure_dirs()
     Base.metadata.create_all(engine)
     _seed_defaults()
+    _migrate_settings()
     log.info("Datenbank bereit: %s", config.DB_PATH)
 
 
@@ -51,14 +52,21 @@ DEFAULT_SETTINGS: dict = {
     "enrich_enabled": True,
     "respect_robots_txt": config.RESPECT_ROBOTS_TXT,
     "link_templates": [
-        {"name": "Lärm-Mapper (UBA)", "url": "https://www.laermmapper.de/"},
         {
-            "name": "Hochwasser-Assistenz (BfG)",
-            "url": "https://www.hochwasser-assistenz.de/",
+            "name": "Hochwasserzentralen (Länder)",
+            "url": "https://www.hochwasserzentralen.de/",
+        },
+        {
+            "name": "Lärm & Wirkung (UBA)",
+            "url": "https://www.umweltbundesamt.de/themen/laerm",
         },
         {
             "name": "Klima-Indikatoren (UBA)",
             "url": "https://www.umweltbundesamt.de/daten/klima",
+        },
+        {
+            "name": "Klimadaten Deutschland (DWD)",
+            "url": "https://www.dwd.de/DE/leistungen/klimadatendeutschland/klimadatendeutschland.html",
         },
         {
             "name": "Mietspiegel-Suche",
@@ -68,9 +76,22 @@ DEFAULT_SETTINGS: dict = {
             "name": "Regionaldatenbank",
             "url": "https://www.regionalstatistik.de/",
         },
+        {
+            "name": "Geoportal Bund/Länder",
+            "url": "https://geoportal.de/",
+        },
     ],
     "kaufnebenkosten_pct": 10.0,
 }
+
+# Historische Defaults (0.1.0) – für die Migration bestehender Instanzen
+_OLD_LINK_TEMPLATES = [
+    {"name": "Lärm-Mapper (UBA)", "url": "https://www.laermmapper.de/"},
+    {"name": "Hochwasser-Assistenz (BfG)", "url": "https://www.hochwasser-assistenz.de/"},
+    {"name": "Klima-Indikatoren (UBA)", "url": "https://www.umweltbundesamt.de/daten/klima"},
+    {"name": "Mietspiegel-Suche", "url": "https://duckduckgo.com/?q=Mietspiegel+{city}"},
+    {"name": "Regionaldatenbank", "url": "https://www.regionalstatistik.de/"},
+]
 
 
 def _seed_defaults() -> None:
@@ -80,6 +101,16 @@ def _seed_defaults() -> None:
         for key, value in DEFAULT_SETTINGS.items():
             if s.execute(select(Setting).where(Setting.key == key)).scalar_one_or_none() is None:
                 s.add(Setting(key=key, value_json=json.dumps(value)))
+
+
+def _migrate_settings() -> None:
+    """Migration 0.1.x -> 0.2: alte Link-Defaults (z. T. nicht erreichbare
+    URLs) gegen verifizierte ersetzen – aber nur, wenn der Nutzer sie nicht
+    selbst geändert hat."""
+    current = get_setting("link_templates")
+    if current == _OLD_LINK_TEMPLATES:
+        log.info("Migration: Link-Vorlagen auf verifizierte Defaults aktualisiert")
+        set_setting("link_templates", DEFAULT_SETTINGS["link_templates"])
 
 
 def get_setting(key: str, default=None):

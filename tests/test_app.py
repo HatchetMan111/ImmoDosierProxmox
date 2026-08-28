@@ -4,6 +4,7 @@ from urllib.parse import unquote
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.database import session_scope
 
 JSON_IMPORT = """
 [
@@ -144,3 +145,78 @@ def test_notify_test_without_channels_reports_error():
     with TestClient(app) as client:
         resp = client.post("/settings/notify/test", follow_redirects=False)
         assert "Test fehlgeschlagen" in unquote(resp.headers["location"])
+
+
+def test_zvg_plz_subscription_validation():
+    with TestClient(app) as client:
+        resp = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "plz", "value": "Bayern:80331,86150"},
+            follow_redirects=False,
+        )
+        assert "angelegt" in unquote(resp.headers["location"])
+
+        bad = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "plz", "value": "Bayern:80x"},
+            follow_redirects=False,
+        )
+        assert "Ungültige PLZ" in unquote(bad.headers["location"])
+
+        incomplete = client.post(
+            "/zvg/subscriptions",
+            data={"kind": "gericht", "value": "Bayern"},
+            follow_redirects=False,
+        )
+        assert "Abo-Format" in unquote(incomplete.headers["location"])
+
+
+def test_sources_crud_and_validation():
+    with TestClient(app) as client:
+        # ohne Rechts-Bestätigung abgelehnt
+        resp = client.post(
+            "/sources",
+            data={"name": "Q0", "kind": "http", "url": "https://x.example/s", "confirm": ""},
+            follow_redirects=False,
+        )
+        assert "verantwortlich" in unquote(resp.headers["location"])
+
+        # Firecrawl ohne Key abgelehnt
+        resp = client.post(
+            "/sources",
+            data={"name": "QF", "kind": "firecrawl", "url": "https://x.example/",
+                  "api_key": "", "confirm": "1"},
+            follow_redirects=False,
+        )
+        assert "API-Key" in unquote(resp.headers["location"])
+
+        # gültig
+        resp = client.post(
+            "/sources",
+            data={"name": "QuelleA", "kind": "http", "url": "https://x.example/suche",
+                  "interval_hours": "2", "confirm": "1"},
+            follow_redirects=False,
+        )
+        assert "angelegt" in unquote(resp.headers["location"])
+
+        # ungültige URL abgelehnt
+        resp = client.post(
+            "/sources",
+            data={"name": "QB", "kind": "http", "url": "ftp://x", "confirm": "1"},
+            follow_redirects=False,
+        )
+        assert "Ungültige URL" in unquote(resp.headers["location"])
+
+        page = client.get("/sources")
+        assert "QuelleA" in page.text
+
+        # Delete
+        from sqlalchemy import select
+
+        from app.models import Source
+
+        with session_scope() as s:
+            src = s.execute(select(Source).where(Source.name == "QuelleA")).scalar_one()
+            sid = src.id
+        resp = client.post(f"/sources/{sid}/delete", follow_redirects=False)
+        assert "entfernt" in unquote(resp.headers["location"])

@@ -7,16 +7,19 @@
   <form method="post" action="/zvg/subscriptions" class="row-form">
     <label>Typ
       <select name="kind">
+        <option value="plz">PLZ-Filter (empfohlen für Umkreise)</option>
         <option value="bundesland">Bundesland (ganze Terminliste)</option>
-        <option value="gericht">Gericht (Format: Bundesland:Gericht)</option>
+        <option value="gericht">Gericht (Bundesland:Gericht)</option>
       </select>
     </label>
-    <label>Wert <input name="value" placeholder="z. B. Bayern oder Bayern:AG München" required></label>
+    <label>Wert <input name="value" placeholder="z. B. Bayern:80331,86150" required></label>
     <button>Abo anlegen</button>
   </form>
   <p class="muted">
-    Abruf respektvoll: Rate-Limit 1,5 s, eigene User-Agent-Kennung,
-    robots.txt, Deduplizierung. Nur öffentliche Bekanntmachungen der Gerichte.
+    Formate: <code>Bayern:80331,86150</code> (nur Treffer, in deren Text diese PLZ vorkommt)
+    · <code>Bayern:AG München</code> (Gericht) · <code>Bayern</code> (ganzes Bundesland).
+    Abruf respektvoll: Rate-Limit 1,5 s, eigene User-Agent-Kennung, robots.txt,
+    Deduplizierung. Nur öffentliche Bekanntmachungen der Gerichte.
   </p>
   <form method="post" action="/zvg/crawl-all" class="inline">
     <button class="btn">Alle Abos jetzt crawlen (Hintergrund)</button>
@@ -50,8 +53,8 @@
     {% endfor %}
   </table>
   {% else %}
-  <p class="muted">Noch keine Abos. Beispiel: <code>Bundesland</code> = „Bayern",
-  <code>Gericht</code> = „Bayern:AG München".</p>
+  <p class="muted">Noch keine Abos. Beispiele: <code>Bayern:80331,86150</code>,
+  <code>Bayern:AG München</code> oder <code>Bayern</code>.</p>
   {% endif %}
 </section>
 

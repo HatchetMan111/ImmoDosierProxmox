@@ -35,6 +35,37 @@ def _digest_job() -> None:
         log.exception("Digest-Job fehlgeschlagen (volle Kette oben)")
 
 
+def _sources_job() -> None:
+    """Fällige Quellen (interval_hours > 0) abfragen."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from app.models import Source
+    from app.services.sources import sync_source
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        with session_scope() as session:
+            due_ids = []
+            for src in session.execute(
+                select(Source).where(Source.active == True)  # noqa: E712
+            ).scalars().all():
+                if not src.interval_hours or src.interval_hours <= 0:
+                    continue
+                last = src.last_run_at
+                if last is None or (now - last).total_seconds() >= src.interval_hours * 3600:
+                    due_ids.append(src.id)
+        for sid in due_ids:
+            with session_scope() as session:
+                src = session.get(Source, sid)
+                sync_source(session, src)
+        if due_ids:
+            log.info("Quellen-Job: %s Quelle(n) abgefragt", len(due_ids))
+    except Exception:
+        log.exception("Quellen-Job fehlgeschlagen (volle Kette oben)")
+
+
 def _interval_from_settings() -> int:
     try:
         return max(5, int(get_setting("crawl_interval_minutes", 30)))
@@ -63,6 +94,14 @@ def start() -> BackgroundScheduler:
         id="alert_digest",
         max_instances=1,
         coalesce=True,
+    )
+    _scheduler.add_job(
+        _sources_job,
+        IntervalTrigger(hours=1),
+        id="sources_poll",
+        max_instances=1,
+        coalesce=True,
+        next_run_time=None,
     )
     _scheduler.start()
     log.info(

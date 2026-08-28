@@ -38,3 +38,19 @@ def auction_factory(session):
         return auc
 
     return _make
+
+
+@pytest.fixture
+def source_factory(session):
+    def _make(**kwargs):
+        from app.models import Source
+
+        kwargs.setdefault("name", "Testquelle")
+        kwargs.setdefault("kind", "http")
+        kwargs.setdefault("url", "https://portal.example/suche")
+        src = Source(**kwargs)
+        session.add(src)
+        session.flush()
+        return src
+
+    return _make

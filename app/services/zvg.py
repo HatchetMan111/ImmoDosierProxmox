@@ -175,6 +175,58 @@ def _match_text(text: str | None, needle: str) -> bool:
     return needle.lower() in text.lower()
 
 
+def _parse_abo_value(kind: str, value: str) -> tuple[str, str | None, list[str]]:
+    """Parst den Abo-Wert. Rückgabe: (bundesland, gericht_filter, plz_liste).
+
+    Formate:
+      bundesland : "Bayern"
+      gericht    : "Bayern:AG München"
+      plz        : "Bayern:80331,86150"  (mehrere PLZ per Komma/Semikolon)
+    """
+    value = (value or "").strip()
+    if kind == "bundesland":
+        if not value:
+            raise ValueError("Bundesland-Abo: Namen angeben (z. B. 'Bayern')")
+        return value, None, []
+
+    if ":" not in value:
+        raise ValueError(
+            f"Abo-Format: '{value}' unvollständig. Erlaubt: "
+            f"'Bundesland:Gericht' (z. B. 'Bayern:AG München') oder "
+            f"'Bundesland:PLZ1,PLZ2' (z. B. 'Bayern:80331,86150')"
+        )
+    land, spec = (p.strip() for p in value.split(":", 1))
+    if not land or not spec:
+        raise ValueError(
+            "Abo-Format: 'Bundesland:Gericht' oder 'Bundesland:PLZ1,PLZ2' verwenden"
+        )
+    if kind == "gericht":
+        return land, spec, []
+    if kind == "plz":
+        plz_list = [p.strip() for p in re.split(r"[,;\s]+", spec) if p.strip()]
+        if not plz_list:
+            raise ValueError("PLZ-Abo: mindestens eine PLZ angeben")
+        for plz in plz_list:
+            if not re.fullmatch(r"\d{4,5}", plz):
+                raise ValueError(
+                    f"Ungültige PLZ: '{plz}' – nur 4–5 Ziffern erlaubt"
+                )
+        return land, None, plz_list
+    raise ValueError(f"Unbekannter Abo-Typ: {kind}")
+
+
+def filter_by_plz(
+    announcements: list[Announcement], plz_list: list[str]
+) -> list[Announcement]:
+    """Behält Bekanntmachungen, in deren Text mindestens eine PLZ vorkommt."""
+    patterns = [re.compile(rf"\b{re.escape(plz)}\b") for plz in plz_list]
+    return [
+        ann
+        for ann in announcements
+        if any(p.search(ann.address_snippet or "") for p in patterns)
+    ]
+
+
 def sync_subscription(
     sub: Subscription, client: ZvgClient | None = None
 ) -> dict:
@@ -188,55 +240,32 @@ def sync_subscription(
     with session_scope() as session:
         sub = session.get(Subscription, sub.id)
         try:
+            land, gericht_filter, plz_list = _parse_abo_value(sub.kind, sub.value)
             landing = client.fetch_landing()
-            if sub.kind == "bundesland":
-                url = next(
-                    (
-                        e["url"]
-                        for e in landing
-                        if e["name"].lower() == sub.value.lower()
-                    ),
-                    None,
+            url = next(
+                (e["url"] for e in landing if e["name"].lower() == land.lower()),
+                None,
+            )
+            if url is None:
+                raise LookupError(
+                    f"Bundesland-Link '{land}' auf {client.landing_url} nicht gefunden"
                 )
-                if url is None:
-                    raise LookupError(
-                        f"Bundesland-Link '{sub.value}' auf {client.landing_url} nicht gefunden"
-                    )
-            elif sub.kind == "gericht":
-                # Gericht-Abo: Land muss mit "Land:Gericht" angegeben sein
-                if ":" not in sub.value:
-                    raise ValueError(
-                        "Gericht-Abo im Format 'Bundesland:Gericht' angeben "
-                        "(z. B. 'Bayern:AG München')"
-                    )
-                land, gericht = (p.strip() for p in sub.value.split(":", 1))
-                url = next(
-                    (e["url"] for e in landing if e["name"].lower() == land.lower()),
-                    None,
-                )
-                if url is None:
-                    raise LookupError(f"Bundesland-Link '{land}' nicht gefunden")
-                sub.value = f"{land}:{gericht}"
-            else:
-                raise ValueError(f"Unbekannter Abo-Typ: {sub.kind}")
 
             resp = http_get(url)
-            land_name = (
-                sub.value
-                if sub.kind == "bundesland"
-                else sub.value.split(":", 1)[0]
-            )
-            announcements = parse_announcements(resp.text, url, bundesland=land_name)
+            announcements = parse_announcements(resp.text, url, bundesland=land)
             stats["found"] = len(announcements)
 
+            if sub.kind == "gericht":
+                announcements = [
+                    a
+                    for a in announcements
+                    if _match_text(a.court, gericht_filter)
+                    or _match_text(a.address_snippet, gericht_filter)
+                ]
+            elif sub.kind == "plz":
+                announcements = filter_by_plz(announcements, plz_list)
+
             for ann in announcements:
-                if sub.kind == "gericht":
-                    needle = sub.value.split(":", 1)[1]
-                    if not (
-                        _match_text(ann.court, needle)
-                        or _match_text(ann.address_snippet, needle)
-                    ):
-                        continue
 
                 existing = session.execute(
                     select(Auction).where(

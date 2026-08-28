@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app import __version__, config
 from app.database import init_db, session_scope, get_setting, set_setting
-from app.models import AlertLog, Auction, DossierItem, Object, Setting, Subscription
+from app.models import AlertLog, Auction, DossierItem, Object, Setting, Source, Subscription
 
 # --------------------------------------------------------------------------
 # Logging: Datei + Stdout, mit vollständigen Tracebacks
@@ -257,9 +257,15 @@ def zvg_page(request: Request):
 
 @app.post("/zvg/subscriptions")
 def zvg_subscription_add(kind: str = Form(...), value: str = Form(...)):
+    from app.services.zvg import _parse_abo_value
+
     value = value.strip()
-    if kind not in ("bundesland", "gericht") or not value:
+    if kind not in ("bundesland", "gericht", "plz") or not value:
         return _redirect("/zvg", err="Ungültiger Abo-Typ oder leerer Wert")
+    try:
+        _parse_abo_value(kind, value)
+    except ValueError as exc:
+        return _redirect("/zvg", err=str(exc))
     with session_scope() as s:
         exists = s.execute(
             select(Subscription).where(Subscription.kind == kind, Subscription.value == value)
@@ -364,11 +370,19 @@ def settings_save(
 ):
     urls = [u.strip() for u in notify_urls.splitlines() if u.strip()]
     templates_list = []
+    skipped = 0
     for line in link_templates.splitlines():
-        if "|" in line:
-            name, url = line.split("|", 1)
-            if name.strip() and url.strip():
-                templates_list.append({"name": name.strip(), "url": url.strip()})
+        if "|" not in line:
+            if line.strip():
+                skipped += 1
+            continue
+        name, url = line.split("|", 1)
+        if not (name.strip() and url.strip()):
+            continue
+        if " " in url.strip() or not url.strip().startswith(("http://", "https://")):
+            skipped += 1
+            continue
+        templates_list.append({"name": name.strip(), "url": url.strip()})
 
     set_setting("notify_urls", urls)
     set_setting("link_templates", templates_list)
@@ -386,7 +400,10 @@ def settings_save(
     from app import scheduler as sched
 
     sched.schedule_updated()
-    return _redirect("/settings", msg="Einstellungen gespeichert")
+    msg = "Einstellungen gespeichert"
+    if skipped:
+        msg += f" – {skipped} ungültige Link-Zeile(n) übersprungen (Format: Name|URL, URL ohne Leerzeichen)"
+    return _redirect("/settings", msg=msg)
 
 
 @app.post("/settings/notify/test")
@@ -400,3 +417,94 @@ def settings_notify_test():
     if ok:
         return _redirect("/settings", msg=f"Test gesendet ({detail})")
     return _redirect("/settings", err=f"Test fehlgeschlagen: {detail}")
+
+
+# --------------------------------------------------------------------------
+# Quellen (Firecrawl / HTTP) – nutzerverantwortlich, siehe LEGAL.md
+# --------------------------------------------------------------------------
+@app.get("/sources", response_class=HTMLResponse)
+def sources_page(request: Request):
+    ctx = _common_ctx(request)
+    with session_scope() as s:
+        ctx["sources"] = list(
+            s.execute(select(Source).order_by(Source.created_at)).scalars().all()
+        )
+    return templates.TemplateResponse(request, "sources.html", ctx)
+
+
+@app.post("/sources")
+def sources_add(
+    name: str = Form(...),
+    kind: str = Form(...),
+    url: str = Form(...),
+    api_key: str = Form(""),
+    interval_hours: str = Form("0"),
+    confirm: str = Form(""),
+):
+    if confirm != "1":
+        return _redirect(
+            "/sources",
+            err="Bitte bestätigen, dass du für die Rechtmäßigkeit der Abfragen verantwortlich bist",
+        )
+    name, url = name.strip(), url.strip()
+    if kind not in ("firecrawl", "http"):
+        return _redirect("/sources", err="Ungültiger Quellen-Typ")
+    if not url.startswith(("http://", "https://")):
+        return _redirect("/sources", err=f"Ungültige URL: {url!r}")
+    if kind == "firecrawl" and not api_key.strip():
+        return _redirect("/sources", err="Firecrawl-Quelle braucht einen API-Key")
+    try:
+        interval = max(0, min(168, int(interval_hours)))
+    except ValueError:
+        return _redirect("/sources", err=f"Ungültiges Intervall: {interval_hours!r}")
+
+    with session_scope() as s:
+        exists = s.execute(
+            select(Source).where(Source.name == name)
+        ).scalar_one_or_none()
+        if exists:
+            return _redirect("/sources", err=f"Quelle '{name}' existiert bereits")
+        s.add(Source(
+            name=name,
+            kind=kind,
+            url=url,
+            api_key=api_key.strip() or None,
+            interval_hours=interval,
+        ))
+    return _redirect("/sources", msg=f"Quelle '{name}' angelegt (noch nichts abgefragt)")
+
+
+@app.post("/sources/{source_id}/scrape")
+def sources_scrape(source_id: int):
+    from app.services.sources import sync_source
+
+    with session_scope() as s:
+        source = s.get(Source, source_id)
+    if source is None:
+        return _redirect("/sources", err="Quelle nicht gefunden")
+    try:
+        with session_scope() as s:
+            source = s.get(Source, source_id)
+            stats = sync_source(s, source)
+        return _redirect(
+            "/sources",
+            msg=(
+                f"Quelle '{source.name}': {stats['found']} gefunden, "
+                f"{stats['new']} neu, {stats['skipped']} übersprungen"
+            ),
+        )
+    except Exception as exc:
+        log.exception("Quelle %s fehlgeschlagen", source_id)
+        return _redirect(
+            "/sources",
+            err=f"Quelle '{source.name}': {type(exc).__name__}: {exc} – Details im Log",
+        )
+
+
+@app.post("/sources/{source_id}/delete")
+def sources_delete(source_id: int):
+    with session_scope() as s:
+        source = s.get(Source, source_id)
+        if source:
+            s.delete(source)
+    return _redirect("/sources", msg="Quelle entfernt")

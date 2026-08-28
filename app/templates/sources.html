@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Quellen</h1>
+
+<div class="flash err">
+  ⚠ Rechtlicher Hinweis: Dieses Tool liefert nur die technische Möglichkeit –
+  <strong>du</strong> legst fest, welche Portale abgefragt werden, und bist
+  <strong>selbst verantwortlich</strong> für die Rechtmäßigkeit (Nutzungsbedingungen
+  des Zielportals, Datenbankherstellerrecht). Es ist kein Portal vorkonfiguriert.
+  Firecrawl-Abrufe laufen über <em>deinen</em> Account; der API-Key wird nur
+  lokal gespeichert. Siehe LEGAL.md.
+</div>
+
+<section class="panel">
+  <h2>Quelle anlegen</h2>
+  <form method="post" action="/sources" class="grid-form">
+    <label>Name* <input name="name" required placeholder="z. B. Meine Suchseite"></label>
+    <label>Typ*
+      <select name="kind">
+        <option value="firecrawl">Firecrawl (empfohlen, umgeht Render/Cloudflare)</option>
+        <option value="http">Direkt-HTTP (respektvoll: Rate-Limit, robots.txt)</option>
+      </select>
+    </label>
+    <label class="full">Start-URL* (Suchergebnisliste) <input name="url" required placeholder="https://…/suche?…"></label>
+    <label class="full">Firecrawl API-Key (nur bei Typ Firecrawl) <input name="api_key" placeholder="fc-…"></label>
+    <label>Intervall (Stunden, 0 = nur manuell) <input name="interval_hours" value="0" inputmode="numeric"></label>
+    <label class="check full">
+      <input type="checkbox" name="confirm" value="1" required>
+      Ich bestätige: Ich bin für die Rechtmäßigkeit der Abfragen dieser Quelle verantwortlich.
+    </label>
+    <button class="full">Quelle anlegen</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Definierte Quellen ({{ sources|length }})</h2>
+  {% if sources %}
+  <table>
+    <tr><th>Name</th><th>Typ</th><th>URL</th><th>Intervall</th><th>Letzter Lauf</th><th>Funde</th><th>Status</th><th></th></tr>
+    {% for src in sources %}
+    <tr>
+      <td>{{ src.name }}</td>
+      <td>{{ src.kind }}</td>
+      <td class="snippet">{{ src.url[:80] }}</td>
+      <td>{{ src.interval_hours }} h</td>
+      <td>{{ src.last_run_at.strftime("%d.%m. %H:%M") if src.last_run_at else "nie" }}</td>
+      <td>{{ src.last_result_count if src.last_result_count is not none else 0 }}</td>
+      <td>
+        {% if src.last_error %}<span class="badge err-badge" title="{{ src.last_error }}">Fehler</span>
+        {% elif src.last_run_at %}<span class="badge ok-badge">ok</span>
+        {% else %}<span class="badge">neu</span>{% endif %}
+      </td>
+      <td class="actions">
+        <form method="post" action="/sources/{{ src.id }}/scrape" class="inline">
+          <button class="btn small">Jetzt abfragen</button>
+        </form>
+        <form method="post" action="/sources/{{ src.id }}/delete" class="inline">
+          <button class="btn small danger">Entfernen</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Noch keine Quellen. Neue Objekte aus Quellen erscheinen mit Status „quelle“
+  in der Objektliste; Rohdaten liegen als Dossier-Item bei.</p>
+  {% endif %}
+</section>
+{% endblock %}

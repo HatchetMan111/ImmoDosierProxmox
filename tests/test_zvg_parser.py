@@ -3,6 +3,8 @@ from pathlib import Path
 
 from app.services.zvg import (
     Announcement,
+    _parse_abo_value,
+    filter_by_plz,
     parse_announcements,
     parse_state_links,
 )
@@ -67,3 +69,45 @@ def test_announcement_key_dedupe():
     a1 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
     a2 = Announcement(aktenzeichen="1 K 1/24", source_url="https://x")
     assert a1.key() == a2.key()
+
+
+# --- PLZ-Filter und Abo-Formate ------------------------------------------
+
+def _bayern_muenchen():
+    return Announcement(
+        aktenzeichen="17 K 1/24",
+        address_snippet="Musterstraße 12, 80331 München",
+    )
+
+
+def _bayern_augsburg():
+    return Announcement(
+        aktenzeichen="2 K 2/24",
+        address_snippet="Am Feldrain 3, 86150 Augsburg",
+    )
+
+
+def test_filter_by_plz_treffer_und_wortgrenzen():
+    anns = [_bayern_muenchen(), _bayern_augsburg()]
+    treffer = filter_by_plz(anns, ["80331"])
+    assert [a.aktenzeichen for a in treffer] == ["17 K 1/24"]
+    treffer = filter_by_plz(anns, ["80331", "86150"])
+    assert len(treffer) == 2
+    # 8033 (ohne 1) darf NICHT 80331 treffen (Wortgrenze)
+    assert filter_by_plz(anns, ["8033"]) == []
+
+
+def test_parse_abo_value_formate():
+    assert _parse_abo_value("bundesland", "Bayern") == ("Bayern", None, [])
+    assert _parse_abo_value("gericht", "Bayern:AG München") == ("Bayern", "AG München", [])
+    assert _parse_abo_value("plz", "Bayern:80331, 86150;82319") == (
+        "Bayern", None, ["80331", "86150", "82319"],
+    )
+
+
+def test_parse_abo_value_fehler():
+    import pytest
+
+    for kind, value in [("gericht", "Bayern"), ("plz", "Bayern"), ("plz", "Bayern:80x")]:
+        with pytest.raises(ValueError):
+            _parse_abo_value(kind, value)

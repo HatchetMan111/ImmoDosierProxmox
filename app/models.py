@@ -143,6 +143,29 @@ class Setting(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class Source(Base):
+    """Nutzer-definierte Quelle (z. B. Immobilienportal via Firecrawl/HTTP).
+
+    Rechtlich: bewusst leer per Vorgabe – KEIN Portal ist vordefiniert.
+    Der Nutzer legt Quellen selbst an und ist für deren Rechtmäßigkeit
+    verantwortlich (LEGAL.md, Bestätigungspflicht beim Anlegen).
+    """
+
+    __tablename__ = "sources"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(120), nullable=False)
+    kind = Column(String(20), nullable=False)      # firecrawl | http
+    url = Column(Text, nullable=False)             # Start-URL (Suchergebnisliste)
+    api_key = Column(Text)                         # Firecrawl-Key (nur lokal!)
+    interval_hours = Column(Integer, default=0)    # 0 = nur manuell
+    active = Column(Boolean, default=True)
+    last_run_at = Column(DateTime)
+    last_result_count = Column(Integer, default=0)
+    last_error = Column(Text)
+    created_at = Column(DateTime, default=utcnow)
+
+
 class Import(Base):
     __tablename__ = "imports"
 
