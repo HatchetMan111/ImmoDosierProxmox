@@ -3,27 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ImmoDossier – selbst gehostetes Objekt-Dossier & Zwangsversteigerungs-Monitor auf Proxmox.">
+  <meta name="theme-color" content="#0f1419">
   <title>{% block title %}ImmoDossier{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a2129'/%3E%3Ctext x='16' y='23' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='%234cc38a' text-anchor='middle'%3EI%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Zum Inhalt springen</a>
 <header>
-  <nav>
+  <nav aria-label="Hauptnavigation">
+    {% set path = request.url.path %}
     <a class="brand" href="/">Immo<span>Dossier</span></a>
-    <a href="/">Dashboard</a>
-    <a href="/objects">Objekte</a>
-    <a href="/zvg">ZVG-Monitor</a>
-    <a href="/sources">Quellen</a>
-    <a href="/import">Import</a>
-    <a href="/settings">Einstellungen</a>
+    <a href="/"{% if path == '/' %} class="active" aria-current="page"{% endif %}>Dashboard</a>
+    <a href="/objects"{% if path.startswith('/objects') %} class="active" aria-current="page"{% endif %}>Objekte</a>
+    <a href="/zvg"{% if path.startswith('/zvg') %} class="active" aria-current="page"{% endif %}>ZVG-Monitor</a>
+    <a href="/sources"{% if path.startswith('/sources') %} class="active" aria-current="page"{% endif %}>Quellen</a>
+    <a href="/import"{% if path.startswith('/import') %} class="active" aria-current="page"{% endif %}>Import</a>
+    <a href="/settings"{% if path.startswith('/settings') %} class="active" aria-current="page"{% endif %}>
+      Einstellungen{% if pending_alerts %} <span class="nav-badge" title="{{ pending_alerts }} wartende Alert(s)">{{ pending_alerts }}</span>{% endif %}
+    </a>
   </nav>
 </header>
-<main>
+<main id="main">
   {% if request.query_params.get('msg') %}
-    <div class="flash ok">{{ request.query_params.get('msg') }}</div>
+    <div class="flash ok" role="status">
+      <span>{{ request.query_params.get('msg') }}</span>
+      <button type="button" class="flash-close" aria-label="Meldung schließen" onclick="this.parentElement.remove()">×</button>
+    </div>
   {% endif %}
   {% if request.query_params.get('err') %}
-    <div class="flash err">⚠ {{ request.query_params.get('err') }}</div>
+    <div class="flash err" role="alert">
+      <span>⚠ {{ request.query_params.get('err') }}</span>
+      <button type="button" class="flash-close" aria-label="Meldung schließen" onclick="this.parentElement.remove()">×</button>
+    </div>
   {% endif %}
   {% block content %}{% endblock %}
 </main>
@@ -34,5 +47,37 @@
     – jeder Nutzer haftet selbst (siehe LEGAL.md im Repository).
   </p>
 </footer>
+<script>
+(function () {
+  // Flash-Meldungen nach Anzeige aus der URL entfernen (Back-Button/Kopieren zeigt sie nicht erneut)
+  if (window.history && (window.location.search.indexOf('msg=') !== -1 || window.location.search.indexOf('err=') !== -1)) {
+    var clean = window.location.pathname;
+    window.history.replaceState({}, document.title, clean);
+  }
+  // Doppelklick-Schutz + Ladezustand bei allen Formularen (Crawl/Enrich dauern)
+  document.querySelectorAll('form').forEach(function (form) {
+    form.addEventListener('submit', function (ev) {
+      var btn = ev.submitter;
+      if (!btn || btn.disabled) {
+        if (btn && btn.disabled) ev.preventDefault();
+        return;
+      }
+      btn.disabled = true;
+      var orig = btn.textContent;
+      btn.dataset.origText = orig;
+      btn.textContent = btn.dataset.loading || '⏳ Läuft …';
+      btn.setAttribute('aria-busy', 'true');
+      // Sicherheits-Reset, falls die Seite doch nicht navigiert
+      setTimeout(function () {
+        if (document.body.contains(btn)) {
+          btn.disabled = false;
+          btn.textContent = btn.dataset.origText || orig;
+          btn.removeAttribute('aria-busy');
+        }
+      }, 30000);
+    });
+  });
+})();
+</script>
 </body>
 </html>

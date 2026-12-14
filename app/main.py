@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app import __version__, config
 from app.database import init_db, session_scope, get_setting, set_setting
@@ -31,59 +33,94 @@ logging.basicConfig(
 )
 log = logging.getLogger("immoodossier.app")
 
-app = FastAPI(title="ImmoDossier", version=__version__, docs_url="/api/docs")
 BASE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE / "templates"))
-app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
-
-_SCHEDULER_STARTED = False
 
 
-@app.on_event("startup")
-def startup() -> None:
-    global _SCHEDULER_STARTED
+def _fmt_eur(value, decimals: int = 0) -> str:
+    """Deutsche Geldformatierung: 280.000 € (0 Dezimalen) bzw. mit Dezimalen."""
+    if value is None:
+        return "–"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "–"
+    s = f"{num:,.{decimals}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{s} €"
+
+
+def _fmt_pct(value) -> str:
+    if value is None:
+        return "–"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "–"
+    s = f"{num:.1f}".replace(".", ",")
+    return f"{s} %"
+
+
+def _fmt_num(value) -> str:
+    if value is None:
+        return "–"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if num == int(num):
+        s = f"{int(num):,}"
+    else:
+        s = f"{num:,.2f}"
+        s = s.replace(",", "X").replace(".", ",").replace("X", ".")
+        return s
+    return s.replace(",", ".")
+
+
+templates.env.filters["eur"] = _fmt_eur
+templates.env.filters["pct"] = _fmt_pct
+templates.env.filters["num"] = _fmt_num
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     init_db()
-    if not _SCHEDULER_STARTED:
-        from app import scheduler as sched
-
-        sched.start()
-        _SCHEDULER_STARTED = True
-    log.info("ImmoDossier %s gestartet auf %s:%s", __version__, config.HOST, config.PORT)
-
-
-@app.on_event("shutdown")
-def shutdown() -> None:
     from app import scheduler as sched
 
-    sched.shutdown()
+    sched.start()
+    log.info("ImmoDossier %s gestartet auf %s:%s", __version__, config.HOST, config.PORT)
+    try:
+        yield
+    finally:
+        sched.shutdown()
+
+
+app = FastAPI(title="ImmoDossier", version=__version__, docs_url="/api/docs", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 
 # --------------------------------------------------------------------------
 # Hilfsfunktionen
 # --------------------------------------------------------------------------
 def _redirect(url: str, msg: str | None = None, err: str | None = None):
+    # quote_plus: Meldungen mit &, +, # oder Umlauten dürfen die URL nicht zerbrechen
     if msg:
-        url += ("&" if "?" in url else "?") + "msg=" + msg
+        url += ("&" if "?" in url else "?") + "msg=" + quote_plus(msg)
     if err:
-        url += ("&" if "?" in url else "?") + "err=" + err
+        url += ("&" if "?" in url else "?") + "err=" + quote_plus(err)
     return RedirectResponse(url, status_code=303)
 
 
 def _common_ctx(request: Request) -> dict:
     with session_scope() as s:
-        objects = s.execute(select(Object)).scalars().all()
-        auctions = s.execute(select(Auction)).scalars().all()
-        subs = s.execute(select(Subscription)).scalars().all()
-        pending = s.execute(
-            select(AlertLog).where(AlertLog.sent_at == None)  # noqa: E711
-        ).scalars().all()
         return {
             "request": request,
             "version": __version__,
-            "obj_count": len(objects),
-            "auc_count": len(auctions),
-            "sub_count": len(subs),
-            "pending_alerts": len(pending),
+            "obj_count": s.execute(select(func.count(Object.id))).scalar_one(),
+            "auc_count": s.execute(select(func.count(Auction.id))).scalar_one(),
+            "sub_count": s.execute(select(func.count(Subscription.id))).scalar_one(),
+            "pending_alerts": s.execute(
+                select(func.count(AlertLog.id)).where(AlertLog.sent_at == None)  # noqa: E711
+            ).scalar_one(),
         }
 
 
@@ -129,13 +166,51 @@ def healthz():
 # --------------------------------------------------------------------------
 # Objekte
 # --------------------------------------------------------------------------
+PER_PAGE = 25
+
+
 @app.get("/objects", response_class=HTMLResponse)
-def objects_page(request: Request):
+def objects_page(request: Request, q: str = "", status: str = "", page: int = 1):
     ctx = _common_ctx(request)
+    page = max(1, page)
     with session_scope() as s:
+        stmt = select(Object)
+        if q.strip():
+            like = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Object.title.ilike(like),
+                    Object.city.ilike(like),
+                    Object.zip_code.ilike(like),
+                    Object.street.ilike(like),
+                    Object.aktenzeichen.ilike(like),
+                )
+            )
+        if status.strip():
+            stmt = stmt.where(Object.status == status.strip())
+        total = s.execute(
+            select(func.count()).select_from(stmt.subquery())
+        ).scalar_one()
         ctx["objects"] = list(
-            s.execute(select(Object).order_by(Object.created_at.desc())).scalars().all()
+            s.execute(
+                stmt.order_by(Object.created_at.desc())
+                .offset((page - 1) * PER_PAGE)
+                .limit(PER_PAGE)
+            ).scalars().all()
         )
+        ctx["statuses"] = [
+            r[0]
+            for r in s.execute(select(Object.status).distinct()).all()
+            if r[0]
+        ]
+    ctx.update(
+        q=q,
+        status=status,
+        page=page,
+        per_page=PER_PAGE,
+        total=total,
+        total_pages=max(1, (total + PER_PAGE - 1) // PER_PAGE),
+    )
     return templates.TemplateResponse(request, "objects.html", ctx)
 
 
@@ -152,12 +227,23 @@ def objects_create(
     traffic_value: str = Form(""),
     notes: str = Form(""),
 ):
-    def _num(raw: str) -> float | None:
-        raw = raw.strip().replace(".", "").replace(",", ".")
+    from app.services.calc import parse_de_number
+
+    if not title.strip():
+        return _redirect("/objects", err="Bitte einen Titel angeben")
+    parsed: dict[str, float | None] = {}
+    for field_label, raw in (
+        ("Kaufpreis", price),
+        ("Kaltmiete", rent_monthly),
+        ("Verkehrswert", traffic_value),
+    ):
         try:
-            return float(raw) if raw else None
-        except ValueError:
-            return None
+            value = parse_de_number(raw, field=field_label)
+        except ValueError as exc:
+            return _redirect("/objects", err=str(exc))
+        if value is not None and value < 0:
+            return _redirect("/objects", err=f"{field_label} darf nicht negativ sein")
+        parsed[field_label] = value
 
     with session_scope() as s:
         obj = Object(
@@ -167,19 +253,20 @@ def objects_create(
             zip_code=zip_code.strip() or None,
             city=city.strip() or None,
             property_type=property_type.strip() or None,
-            price=_num(price),
-            rent_monthly=_num(rent_monthly),
-            traffic_value=_num(traffic_value),
+            price=parsed["Kaufpreis"],
+            rent_monthly=parsed["Kaltmiete"],
+            traffic_value=parsed["Verkehrswert"],
             notes=notes.strip() or None,
         )
         s.add(obj)
         s.flush()
         obj_id = obj.id
-    return _redirect(f"/objects/{obj_id}", msg=f"Objekt {obj_id} angelegt")
+    return _redirect(f"/objects/{obj_id}", msg=f"Objekt '{title.strip()}' angelegt")
 
 
 @app.get("/objects/{obj_id}", response_class=HTMLResponse)
 def object_detail(request: Request, obj_id: int):
+    ctx = _common_ctx(request)
     with session_scope() as s:
         obj = s.get(Object, obj_id)
         if obj is None:
@@ -191,12 +278,7 @@ def object_detail(request: Request, obj_id: int):
                 .order_by(DossierItem.fetched_at.desc())
             ).scalars().all()
         )
-        ctx = {
-            "request": request,
-            "obj": obj,
-            "items": items,
-            "version": __version__,
-        }
+        ctx.update(obj=obj, items=items)
         return templates.TemplateResponse(request, "object_detail.html", ctx)
 
 
@@ -238,7 +320,7 @@ def object_enrich(obj_id: int, force: str = Form("")):
 # ZVG
 # --------------------------------------------------------------------------
 @app.get("/zvg", response_class=HTMLResponse)
-def zvg_page(request: Request):
+def zvg_page(request: Request, q: str = ""):
     ctx = _common_ctx(request)
     from app.services.zvg import BUNDESLAENDER
 
@@ -247,11 +329,24 @@ def zvg_page(request: Request):
         ctx["subs"] = list(
             s.execute(select(Subscription).order_by(Subscription.created_at)).scalars().all()
         )
+        stmt = select(Auction)
+        if q.strip():
+            like = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Auction.aktenzeichen.ilike(like),
+                    Auction.address_snippet.ilike(like),
+                    Auction.court.ilike(like),
+                    Auction.bundesland.ilike(like),
+                )
+            )
+        ctx["auc_total"] = s.execute(
+            select(func.count()).select_from(stmt.subquery())
+        ).scalar_one()
         ctx["auctions"] = list(
-            s.execute(
-                select(Auction).order_by(Auction.first_seen.desc()).limit(50)
-            ).scalars().all()
+            s.execute(stmt.order_by(Auction.first_seen.desc()).limit(100)).scalars().all()
         )
+    ctx["q"] = q
     return templates.TemplateResponse(request, "zvg.html", ctx)
 
 
@@ -326,14 +421,15 @@ def zvg_subscription_crawl(sub_id: int):
 
     with session_scope() as s:
         sub = s.get(Subscription, sub_id)
+        sub_value = sub.value if sub else None
     if sub is None:
         return _redirect("/zvg", err="Abo nicht gefunden")
     try:
         stats = sync_subscription(sub)
-        return _redirect(
-            "/zvg",
-            msg=f"Crawl '{sub.value}': {stats['found']} gefunden, {stats['new']} neu",
-        )
+        msg = f"Crawl '{sub_value}': {stats['found']} im Portal, {stats['new']} neu gespeichert"
+        if stats.get("filtered"):
+            msg += f", {stats['filtered']} passten nicht zum Gericht-Filter"
+        return _redirect("/zvg", msg=msg)
     except Exception as exc:
         log.exception("Manueller Crawl fehlgeschlagen (Abo %s)", sub_id)
         return _redirect(
@@ -360,7 +456,7 @@ def import_page(request: Request):
 
 
 @app.post("/import")
-def import_post(payload: str = Form(...)):
+def import_post(request: Request, payload: str = Form(...)):
     from app.services.import_portal import create_objects_from_import, ImportError_
 
     try:
@@ -370,13 +466,19 @@ def import_post(payload: str = Form(...)):
             "/import", msg=f"{result['created']} Objekt(e) aus {result['kind'].upper()} importiert"
         )
     except ImportError_ as exc:
-        return _redirect("/import", err=f"Import-Fehler: {exc}")
+        # Payload erhalten: Nutzer korrigiert nur die fehlerhafte Stelle
+        # statt alles neu einzufügen (Redirect hätte den Text gelöscht).
+        ctx = _common_ctx(request)
+        ctx.update(payload=payload, import_err=f"Import-Fehler: {exc}")
+        return templates.TemplateResponse(request, "import.html", ctx)
     except Exception as exc:
         log.exception("Import fehlgeschlagen")
-        return _redirect(
-            "/import",
-            err=f"{type(exc).__name__}: {exc} – vollständige Kette im Log (data/app.log)",
+        ctx = _common_ctx(request)
+        ctx.update(
+            payload=payload,
+            import_err=f"{type(exc).__name__}: {exc} – Details im Log (data/app.log)",
         )
+        return templates.TemplateResponse(request, "import.html", ctx)
 
 
 # --------------------------------------------------------------------------
@@ -419,18 +521,28 @@ def settings_save(
             continue
         templates_list.append({"name": name.strip(), "url": url.strip()})
 
-    set_setting("notify_urls", urls)
-    set_setting("link_templates", templates_list)
+    # Erst ALLES validieren, dann speichern – sonst bleibt die DB bei einem
+    # Fehler halb-aktualisiert (z. B. neue Notify-URLs trotz Intervall-Fehler).
     try:
-        interval = max(5, int(crawl_interval_minutes))
+        interval = int(crawl_interval_minutes)
     except ValueError:
         return _redirect("/settings", err=f"Ungültiges Intervall: {crawl_interval_minutes!r}")
-    set_setting("crawl_interval_minutes", interval)
-    set_setting("enrich_enabled", bool(enrich_enabled))
+    if not (5 <= interval <= 10080):
+        return _redirect(
+            "/settings", err="Crawl-Intervall muss zwischen 5 und 10.080 Minuten liegen"
+        )
     try:
-        set_setting("kaufnebenkosten_pct", float(kaufnebenkosten_pct.replace(",", ".")))
+        nebenkosten = float(kaufnebenkosten_pct.replace(",", "."))
     except ValueError:
         return _redirect("/settings", err=f"Ungültige Nebenkosten: {kaufnebenkosten_pct!r}")
+    if not (0.0 <= nebenkosten <= 50.0):
+        return _redirect("/settings", err="Kaufnebenkosten müssen zwischen 0 und 50 % liegen")
+
+    set_setting("notify_urls", urls)
+    set_setting("link_templates", templates_list)
+    set_setting("crawl_interval_minutes", interval)
+    set_setting("enrich_enabled", bool(enrich_enabled))
+    set_setting("kaufnebenkosten_pct", nebenkosten)
 
     from app import scheduler as sched
 
@@ -515,6 +627,7 @@ def sources_scrape(source_id: int):
 
     with session_scope() as s:
         source = s.get(Source, source_id)
+        source_name = source.name if source else None
     if source is None:
         return _redirect("/sources", err="Quelle nicht gefunden")
     try:
@@ -524,7 +637,7 @@ def sources_scrape(source_id: int):
         return _redirect(
             "/sources",
             msg=(
-                f"Quelle '{source.name}': {stats['found']} gefunden, "
+                f"Quelle '{source_name}': {stats['found']} gefunden, "
                 f"{stats['new']} neu, {stats['skipped']} übersprungen"
             ),
         )
@@ -532,7 +645,7 @@ def sources_scrape(source_id: int):
         log.exception("Quelle %s fehlgeschlagen", source_id)
         return _redirect(
             "/sources",
-            err=f"Quelle '{source.name}': {type(exc).__name__}: {exc} – Details im Log",
+            err=f"Quelle '{source_name}': {type(exc).__name__}: {exc} – Details im Log",
         )
 
 

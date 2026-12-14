@@ -43,3 +43,22 @@ def test_objekt_rechnung_vollständig():
 def test_objekt_rechnung_unvollständig():
     result = objekt_rechnung(price=None, rent_monthly=None, traffic_value=350_000)
     assert result == {}
+
+
+def test_parse_de_number_formate():
+    from app.services.calc import parse_de_number
+
+    assert parse_de_number("280.000") == 280000.0
+    assert parse_de_number("280.000,00") == 280000.0
+    assert parse_de_number("950,50") == 950.5
+    assert parse_de_number("12.5") == 12.5  # Punkt von Tastatur = Dezimal
+    assert parse_de_number("1.234.567,89") == 1234567.89
+    assert parse_de_number("1,234,567.89") == 1234567.89  # EN-Format
+    assert parse_de_number(" 350 000 € ") == 350000.0
+    assert parse_de_number("") is None
+    assert parse_de_number(None) is None
+    assert parse_de_number(950) == 950.0
+    with pytest.raises(ValueError):
+        parse_de_number("abc")
+    with pytest.raises(ValueError):
+        parse_de_number("12a34")

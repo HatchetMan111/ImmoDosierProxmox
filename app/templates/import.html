@@ -2,6 +2,10 @@
 {% block content %}
 <h1>Import</h1>
 
+{% if import_err %}
+<div class="flash err" role="alert"><span>⚠ {{ import_err }}</span></div>
+{% endif %}
+
 <section class="panel">
   <h2>Daten einfügen (Nutzer-Import)</h2>
   <p class="hint">
@@ -10,9 +14,11 @@
     Schlüssel: <code>titel, adresse, strasse, plz, stadt, typ, preis,
     kaltmiete, verkehrswert, aktenzeichen, url, notizen, status</code>
     (englische Varianten wie <code>title, address, price</code> funktionieren auch).
+    Zahlen als deutsches Format („280.000“ oder „950,50“) werden erkannt.
   </p>
   <form method="post" action="/import">
-    <textarea name="payload" rows="12" placeholder='JSON-Beispiel:
+    <label for="import-payload">JSON oder CSV</label>
+    <textarea id="import-payload" name="payload" rows="12" autofocus spellcheck="false" placeholder='JSON-Beispiel:
 [
   {
     "titel": "ETW Musterstraße 1",
@@ -29,7 +35,8 @@
 
 CSV-Beispiel:
 titel;stadt;preis;kaltmiete
-ETW Beispielort;Augsburg;280000;820'></textarea>
+ETW Beispielort;Augsburg;280000;820'>{{ payload or '' }}</textarea>
+    <p class="muted">Bei Fehlern bleibt dein Text hier stehen – du musst nur die fehlerhafte Stelle korrigieren.</p>
     <button>Importieren</button>
   </form>
 </section>

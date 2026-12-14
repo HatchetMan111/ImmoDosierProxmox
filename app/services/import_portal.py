@@ -43,12 +43,12 @@ class ImportError_(ValueError):
 
 
 def _to_float(raw) -> float | None:
-    if raw in (None, ""):
-        return None
+    from app.services.calc import parse_de_number
+
     try:
-        return float(str(raw).replace(".", "").replace(",", ".")) if "," in str(raw) else float(raw)
-    except (TypeError, ValueError) as exc:
-        raise ImportError_(f"Ungültiger Zahlenwert: {raw!r} ({exc})") from exc
+        return parse_de_number(raw, field="Import-Zahl")
+    except ValueError as exc:
+        raise ImportError_(str(exc)) from exc
 
 
 def _normalize(record: dict) -> dict:

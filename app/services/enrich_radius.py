@@ -12,6 +12,7 @@ import requests
 
 from app import config
 from app.models import DossierItem, Object
+from app.services.http import GLOBAL_RATE_LIMITER
 
 log = logging.getLogger("immoodossier.radius")
 
@@ -35,6 +36,7 @@ def query_pois(lat: float, lon: float, radius_m: int) -> dict[str, int]:
     )
     query = f"[out:json][timeout:25];\n(\n{body}\n);\nout center 2000;"
 
+    GLOBAL_RATE_LIMITER.wait()  # Overpass-Betreiber um Zurückhaltung bitten
     resp = requests.post(
         config.OVERPASS_URL,
         data={"data": query},

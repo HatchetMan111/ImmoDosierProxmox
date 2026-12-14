@@ -1,5 +1,5 @@
 """Smoke-Tests der Web-App (FastAPI TestClient, keine Netzaufrufe)."""
-from urllib.parse import unquote
+from urllib.parse import unquote_plus as unquote
 
 from fastapi.testclient import TestClient
 
@@ -73,9 +73,12 @@ def test_import_endpoint_creates_object():
 def test_import_endpoint_invalid_shows_error():
     with TestClient(app) as client:
         resp = client.post("/import", data={"payload": "{{{kein json"},
-                           follow_redirects=False)
-        assert resp.status_code == 303
-        assert "err=" in resp.headers["location"]
+                           follow_redirects=True)
+        # Kein Redirect mehr: Fehler wird direkt gerendert und der eingegebene
+        # Text bleibt erhalten, damit man nur die Stelle korrigieren muss.
+        assert resp.status_code == 200
+        assert "Import-Fehler" in resp.text
+        assert "{{{kein json" in resp.text
 
 
 def test_zvg_page_and_subscription_flow():
@@ -261,3 +264,93 @@ def test_sources_crud_and_validation():
             sid = src.id
         resp = client.post(f"/sources/{sid}/delete", follow_redirects=False)
         assert "entfernt" in unquote(resp.headers["location"])
+
+
+def test_settings_invalid_interval_saves_nothing():
+    """Regression: ungültiges Intervall darf keine halb-gespeicherte DB hinterlassen."""
+    from app.database import get_setting
+
+    before = get_setting("notify_urls", [])
+    with TestClient(app) as client:
+        resp = client.post(
+            "/settings",
+            data={
+                "notify_urls": "ntfy://example.local/darf-nicht-gespeichert-werden",
+                "crawl_interval_minutes": "null",
+                "kaufnebenkosten_pct": "10",
+                "link_templates": "X|https://example/x",
+            },
+            follow_redirects=False,
+        )
+        assert "Ungültiges Intervall" in unquote(resp.headers["location"])
+    assert get_setting("notify_urls", []) == before
+
+
+def test_settings_nebenkosten_range():
+    with TestClient(app) as client:
+        resp = client.post(
+            "/settings",
+            data={"notify_urls": "", "crawl_interval_minutes": "30",
+                  "kaufnebenkosten_pct": "150", "link_templates": ""},
+            follow_redirects=False,
+        )
+        assert "zwischen 0 und 50" in unquote(resp.headers["location"])
+
+
+def test_default_alert_rule_seeded():
+    """Ohne Default-Regel würden nie Alerts erzeugt (Digest leer für immer)."""
+    from sqlalchemy import select
+
+    from app.database import session_scope
+    from app.models import AlertRule
+
+    with session_scope() as s:
+        rule = s.execute(
+            select(AlertRule).where(AlertRule.kind == "new_filing")
+        ).scalar_one_or_none()
+    assert rule is not None
+    assert rule.active is True
+
+
+def test_objects_search_and_eur_format():
+    with TestClient(app) as client:
+        client.post("/objects", data={"title": "SucheTestETW", "city": "Passau",
+                                      "price": "280.000"}, follow_redirects=False)
+        found = client.get("/objects?q=Passau")
+        assert "SucheTestETW" in found.text
+        assert "280.000 €" in found.text  # deutsches Format, kein "280,000"
+        assert "280,000" not in found.text
+        empty = client.get("/objects?q=gibtesnichtxyz")
+        assert "SucheTestETW" not in empty.text
+
+
+def test_object_negative_price_rejected():
+    with TestClient(app) as client:
+        resp = client.post("/objects", data={"title": "NegativTest", "price": "-5"},
+                           follow_redirects=False)
+        assert "negativ" in unquote(resp.headers["location"])
+
+
+def test_flush_marks_only_sent_batch(monkeypatch):
+    """Digest darf nur die im Body versendeten Alerts (max 50) als gesendet markieren."""
+    from sqlalchemy import select
+
+    from app.database import session_scope
+    from app.models import AlertLog
+    from app.services import notify
+
+    with session_scope() as s:
+        for i in range(60):
+            s.add(AlertLog(message=f"Test-Alert {i}"))
+    monkeypatch.setattr(notify, "send", lambda t, b: (True, "ok"))
+    sent = notify.flush_alert_queue()
+    assert sent == 50
+    with session_scope() as s:
+        pending = s.execute(
+            select(AlertLog).where(AlertLog.sent_at == None)  # noqa: E711
+        ).scalars().all()
+    assert len(pending) == 10
+    # Aufräumen für nachfolgende Tests
+    with session_scope() as s:
+        for row in s.execute(select(AlertLog)).scalars().all():
+            s.delete(row)

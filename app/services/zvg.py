@@ -379,21 +379,36 @@ def sync_subscription(sub: Subscription, client: ZvgClient | None = None) -> dic
     from app.services.notify import queue_alerts_for_new_auctions
 
     client = client or ZvgClient()
-    stats = {"found": 0, "new": 0, "kept": 0}
+    stats = {"found": 0, "new": 0, "kept": 0, "filtered": 0}
+    sub_id = sub.id
 
-    land, gericht_filter, plz_list = _parse_abo_value(sub.kind, sub.value)
-    land_abk = LAND_ABBREV.get(land)
-    if land_abk is None:
-        raise LookupError(
-            f"Unbekanntes Bundesland: '{land}' – erwartetet eines von: "
-            + ", ".join(sorted(LAND_ABBREV))
-        )
+    def _record_error(exc: Exception) -> None:
+        """Fehler sichtbar am Abo persistieren (UI zeigt sonst 'ok')."""
+        with session_scope() as err_session:
+            row = err_session.get(Subscription, sub_id)
+            if row is not None:
+                row.last_crawled_at = utcnow()
+                row.last_error = f"{type(exc).__name__}: {exc}"
+                err_session.commit()
 
-    # Suche: PLZ-Filter nativ im Portal (eine Suche pro PLZ), sonst ganzes Land
-    if sub.kind == "plz":
-        pages = [client.search(land_abk, plz=plz) for plz in plz_list]
-    else:
-        pages = [client.search(land_abk)]
+    try:
+        land, gericht_filter, plz_list = _parse_abo_value(sub.kind, sub.value)
+        land_abk = LAND_ABBREV.get(land)
+        if land_abk is None:
+            raise LookupError(
+                f"Unbekanntes Bundesland: '{land}' – erwartet eines von: "
+                + ", ".join(sorted(LAND_ABBREV))
+            )
+
+        # Suche: PLZ-Filter nativ im Portal (eine Suche pro PLZ), sonst ganzes Land
+        if sub.kind == "plz":
+            pages = [client.search(land_abk, plz=plz) for plz in plz_list]
+        else:
+            pages = [client.search(land_abk)]
+    except Exception as exc:
+        log.exception("ZVG-Suche fehlgeschlagen für Abo %s", sub.value)
+        _record_error(exc)
+        raise
 
     announcements: list[Announcement] = []
     seen: set[tuple] = set()
@@ -422,6 +437,7 @@ def sync_subscription(sub: Subscription, client: ZvgClient | None = None) -> dic
                 if sub.kind == "gericht" and not _court_matches(
                     gericht_filter, ann.court, ann.address_snippet
                 ):
+                    stats["filtered"] += 1
                     continue  # passt nicht zum Gericht-Filter (kein Speichern)
 
                 auction = Auction(
@@ -447,10 +463,14 @@ def sync_subscription(sub: Subscription, client: ZvgClient | None = None) -> dic
                 sub.value, sub.kind, stats["found"], stats["new"], stats["kept"],
             )
         except Exception as exc:  # bewusst breit: Fehler sichtbar machen
-            sub.last_crawled_at = utcnow()
-            sub.last_error = f"{type(exc).__name__}: {exc}"
-            session.commit()
-            log.exception("Crawl fehlgeschlagen für Abo %s", sub.value)
+            if sub is not None:
+                sub.last_crawled_at = utcnow()
+                sub.last_error = f"{type(exc).__name__}: {exc}"
+                try:
+                    session.commit()
+                except Exception:  # Fehler im Fehlerpfad nie das Original verdecken
+                    session.rollback()
+            log.exception("Crawl fehlgeschlagen für Abo %s", sub_id)
             raise
 
     if stats["new"]:

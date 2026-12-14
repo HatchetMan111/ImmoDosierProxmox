@@ -153,7 +153,7 @@ daher auch mit eigenen/self-hosted Instanzen nutzbar.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
-pytest -q                      # 31 Tests
+pytest -q                      # 60 Tests
 bash -n install/*.sh ct/*.sh && shellcheck -S warning install/*.sh ct/*.sh
 IMMO_PORT=8091 uvicorn app.main:app --reload   # Web UI lokal
 ```

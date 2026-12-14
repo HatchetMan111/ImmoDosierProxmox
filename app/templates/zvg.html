@@ -18,7 +18,7 @@
       </select>
     </label>
     <label id="field-plz">PLZ (mehrere mit Komma)
-      <input name="plz" placeholder="z. B. 97993, 80331" inputmode="numeric">
+      <input name="plz" placeholder="z. B. 97993, 80331" inputmode="numeric" pattern="[0-9,;\s]*" title="Nur Ziffern, Kommasplitting erlaubt">
     </label>
     <label id="field-gericht" style="display:none">Gericht
       <input name="gericht" placeholder="z. B. AG München">
@@ -26,13 +26,14 @@
     <button>Abo anlegen</button>
   </form>
   <p class="muted">
-    PLZ-Filter = nur Bekanntmachungen, in deren Text eine deiner PLZ vorkommt.
+    PLZ-Filter = nur Bekanntmachungen, in deren Text eine deiner PLZ vorkommt (empfohlen – schnell &amp; präzise).
+    Gericht-Filter matcht über den Ortsnamen in der Ergebnisliste (das Portal zeigt keine Gerichtsnamen).
     Kein Format nötig – alles hier sind nur Abkürzungen für Profis:
     <code>Bayern:80331,86150</code> · <code>Bayern:AG München</code> · <code>Bayern</code>.
-    Abruf respektvoll: Rate-Limit 1,5 s, eigene Kennung, robots.txt, Dedupe.
+    Abruf respektvoll: Rate-Limit 1,5 s, eigene Kennung, robots.txt, Deduplizierung.
   </p>
   <form method="post" action="/zvg/crawl-all" class="inline">
-    <button class="btn">Alle Abos jetzt crawlen (Hintergrund)</button>
+    <button class="btn" data-loading="Crawl läuft im Hintergrund …">Alle Abos jetzt crawlen (Hintergrund)</button>
   </form>
 </section>
 <script>
@@ -41,8 +42,12 @@
   if (!sel) return;
   function sync() {
     var k = sel.value;
-    document.getElementById('field-plz').style.display = (k === 'plz') ? '' : 'none';
-    document.getElementById('field-gericht').style.display = (k === 'gericht') ? '' : 'none';
+    var plz = document.getElementById('field-plz');
+    var ger = document.getElementById('field-gericht');
+    plz.style.display = (k === 'plz') ? '' : 'none';
+    ger.style.display = (k === 'gericht') ? '' : 'none';
+    plz.querySelector('input').required = (k === 'plz');
+    ger.querySelector('input').required = (k === 'gericht');
   }
   sel.addEventListener('change', sync);
   sync();
@@ -52,52 +57,68 @@
 <section class="panel">
   <h2>Abos ({{ subs|length }})</h2>
   {% if subs %}
+  <div class="table-wrap">
   <table>
-    <tr><th>Typ</th><th>Wert</th><th>Letzter Crawl</th><th>Funde</th><th>Status</th><th></th></tr>
+    <thead><tr><th>Typ</th><th>Wert</th><th>Letzter Crawl</th><th>Portal-Treffer</th><th>Status</th><th></th></tr></thead>
+    <tbody>
     {% for s in subs %}
     <tr>
-      <td>{{ s.kind }}</td>
+      <td>{{ {"plz": "PLZ-Filter", "bundesland": "Bundesland", "gericht": "Gericht"}.get(s.kind, s.kind) }}</td>
       <td>{{ s.value }}</td>
       <td>{{ s.last_crawled_at.strftime("%d.%m. %H:%M") if s.last_crawled_at else "nie" }}</td>
       <td>{{ s.last_result_count if s.last_result_count is not none else 0 }}</td>
       <td>
         {% if s.last_error %}<span class="badge err-badge" title="{{ s.last_error }}">Fehler</span>
-        {% else %}<span class="badge ok-badge">ok</span>{% endif %}
+        {% elif s.last_crawled_at %}<span class="badge ok-badge">ok</span>
+        {% else %}<span class="badge neu-badge">neu</span>{% endif %}
       </td>
       <td class="actions">
         <form method="post" action="/zvg/subscriptions/{{ s.id }}/crawl" class="inline">
-          <button class="btn small">Jetzt crawlen</button>
+          <button class="btn small" data-loading="Crawl läuft … (kann Minuten dauern)">Jetzt crawlen</button>
         </form>
-        <form method="post" action="/zvg/subscriptions/{{ s.id }}/delete" class="inline">
+        <form method="post" action="/zvg/subscriptions/{{ s.id }}/delete" class="inline" onsubmit="return confirm('Abo wirklich entfernen?')">
           <button class="btn small danger">Entfernen</button>
         </form>
       </td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
+  </div>
   {% else %}
-  <p class="muted">Noch keine Abos. Beispiele: <code>Bayern:80331,86150</code>,
-  <code>Bayern:AG München</code> oder <code>Bayern</code>.</p>
+  <div class="empty-state">
+    <p>Noch keine Abos. Beispiele: <code>Bayern:80331,86150</code>, <code>Bayern:AG München</code> oder <code>Bayern</code>.</p>
+  </div>
   {% endif %}
 </section>
 
 <section class="panel">
-  <h2>Bekanntmachungen ({{ auctions|length }})</h2>
+  <div class="panel-head"><h2>Bekanntmachungen ({{ auc_total }} gesamt)</h2></div>
+  <form method="get" action="/zvg" class="toolbar">
+    <label>Suche <input type="search" name="q" value="{{ q or '' }}" placeholder="Aktenzeichen, Ort, Bundesland…"></label>
+    <button class="btn" type="submit">Filtern</button>
+    {% if q %}<a class="btn ghost" href="/zvg">Zurücksetzen</a>{% endif %}
+  </form>
   {% if auctions %}
+  <div class="table-wrap">
   <table>
-    <tr><th>Aktenzeichen</th><th>Gericht</th><th>Termin</th><th>Verkehrswert</th><th>Kurzinfo</th></tr>
+    <thead><tr><th>Aktenzeichen</th><th>Gericht / Bundesland</th><th>Termin</th><th class="num">Verkehrswert</th><th>Kurzinfo</th></tr></thead>
+    <tbody>
     {% for a in auctions %}
     <tr>
-      <td>{{ a.aktenzeichen }}</td>
-      <td>{{ a.court or "–" }}</td>
+      <td>{% if a.source_url and a.source_url.startswith('http') %}<a href="{{ a.source_url }}" target="_blank" rel="noopener noreferrer" title="Bekanntmachung im ZVG-Portal öffnen">{{ a.aktenzeichen or "Details ↗" }}</a>{% else %}{{ a.aktenzeichen or "–" }}{% endif %}</td>
+      <td>{{ a.court or a.bundesland or "–" }}</td>
       <td>{{ a.auction_date or "–" }}</td>
-      <td>{{ "{:,.0f}".format(a.verkehrswert) + " €" if a.verkehrswert else "–" }}</td>
-      <td class="snippet">{{ a.address_snippet[:120] if a.address_snippet }}…</td>
+      <td class="num">{{ a.verkehrswert|eur }}</td>
+      <td class="snippet">{% if a.address_snippet %}{{ a.address_snippet[:160] }}{% if a.address_snippet|length > 160 %}…{% endif %}{% endif %}</td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
+  </div>
+  <p class="muted">Zeige die {{ auctions|length }} neuesten{% if auc_total > auctions|length %} von {{ auc_total }} (ältere mit Suche eingrenzen){% endif %}. Aktenzeichen-Klick öffnet die amtliche Bekanntmachung im Portal.</p>
   {% else %}
-  <p class="muted">Noch keine Funde.</p>
+  <p class="muted">{% if q %}Keine Bekanntmachungen für „{{ q }}". <a href="/zvg">Filter zurücksetzen</a>{% else %}Noch keine Funde. Sobald ein Crawl läuft, erscheinen neue Termine hier.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}

@@ -3,10 +3,10 @@
 <h1>Dashboard</h1>
 
 <section class="cards">
-  <div class="card"><span class="num">{{ obj_count }}</span>Objekte</div>
-  <div class="card"><span class="num">{{ auc_count }}</span>ZVG-Einträge</div>
-  <div class="card"><span class="num">{{ sub_count }}</span>Abos</div>
-  <div class="card"><span class="num">{{ pending_alerts }}</span>Alerts offen</div>
+  <a class="card" href="/objects"><span class="num">{{ obj_count }}</span>Objekte</a>
+  <a class="card" href="/zvg"><span class="num">{{ auc_count }}</span>ZVG-Einträge</a>
+  <a class="card" href="/zvg"><span class="num">{{ sub_count }}</span>Abos</a>
+  <a class="card" href="/settings"><span class="num">{{ pending_alerts }}</span>Alerts offen</a>
 </section>
 
 <section class="panel">
@@ -15,20 +15,27 @@
     <a class="btn" href="/zvg">Zum Monitor →</a>
   </div>
   {% if latest_auctions %}
+  <div class="table-wrap">
   <table>
-    <tr><th>Aktenzeichen</th><th>Gericht</th><th>Termin</th><th>Verkehrswert</th><th>Gesehen</th></tr>
+    <thead><tr><th>Aktenzeichen</th><th>Ort / Gericht</th><th>Termin</th><th class="num">Verkehrswert</th><th>Gesehen</th></tr></thead>
+    <tbody>
     {% for a in latest_auctions %}
     <tr>
-      <td>{{ a.aktenzeichen }}</td>
-      <td>{{ a.court or "–" }}</td>
+      <td>{% if a.source_url and a.source_url.startswith('http') %}<a href="{{ a.source_url }}" target="_blank" rel="noopener noreferrer">{{ a.aktenzeichen or "Details" }}</a>{% else %}{{ a.aktenzeichen or "–" }}{% endif %}</td>
+      <td>{{ a.court or a.bundesland or "–" }}</td>
       <td>{{ a.auction_date or "–" }}</td>
-      <td>{{ "{:,.0f}".format(a.verkehrswert) + " €" if a.verkehrswert else "–" }}</td>
+      <td class="num">{{ a.verkehrswert|eur }}</td>
       <td>{{ a.first_seen.strftime("%d.%m.%Y %H:%M") if a.first_seen }}</td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
+  </div>
   {% else %}
-  <p class="muted">Noch keine Einträge. Abo auf der <a href="/zvg">ZVG-Seite</a> anlegen.</p>
+  <div class="empty-state">
+    <p>Noch keine Einträge. Lege ein Abo an – dann crawlt der Monitor automatisch (PLZ-Filter empfohlen).</p>
+    <a class="btn" href="/zvg">ZVG-Abo anlegen</a>
+  </div>
   {% endif %}
 </section>
 
@@ -37,10 +44,10 @@
   {% if latest_alerts %}
   <ul class="alerts">
     {% for al in latest_alerts %}
-    <li>{{ al.message }} <span class="muted">– {{ al.sent_at.strftime("%d.%m. %H:%M") if al.sent_at else "wartet auf Versand" }}</span></li>
+    <li>{{ al.message }} <span class="muted">– {% if al.sent_at %}{{ al.sent_at.strftime("%d.%m.%Y %H:%M") }} gesendet{% else %}wartet auf Versand (Digest 08:00 UTC){% endif %}</span></li>
     {% endfor %}
   </ul>
-  {% else %}<p class="muted">Keine Alerts bisher.</p>{% endif %}
+  {% else %}<p class="muted">Keine Alerts bisher. Neue Bekanntmachungen aus deinen Abos erscheinen hier.</p>{% endif %}
 </section>
 
 <section class="panel">
@@ -48,11 +55,14 @@
   {% if latest_objects %}
   <ul>
     {% for o in latest_objects %}
-    <li><a href="/objects/{{ o.id }}">{{ o.title }}</a> <span class="muted">{{ o.city or "" }}</span></li>
+    <li><a href="/objects/{{ o.id }}">{{ o.title }}</a> <span class="muted">{{ o.city or "" }} · {{ o.price|eur }}</span></li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">Noch keine Objekte – <a href="/objects">neu anlegen</a> oder <a href="/import">importieren</a>.</p>
+  <div class="empty-state">
+    <p>Noch keine Objekte vorhanden.</p>
+    <a class="btn" href="/objects">Objekt anlegen</a> <a class="btn ghost" href="/import">Daten importieren</a>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

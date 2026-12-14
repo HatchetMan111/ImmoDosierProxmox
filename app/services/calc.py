@@ -2,6 +2,49 @@
 
 from __future__ import annotations
 
+import re
+
+
+def parse_de_number(raw, field: str = "Wert") -> float | None:
+    """Deutsches Zahlenformat tolerant parsen (Web-Formular + Import).
+
+    Erlaubt u. a.: "280.000" (Tausenderpunkt), "280.000,00", "950,5",
+    "12.5" (Punkt als Dezimal von inputmode-Tastaturen), "1 234 567,89",
+    sowie echte Zahlen aus JSON. Ambiguitäts-Regeln (deutsche App):
+    Punkt/Komma – das letzte Trennzeichen ist das Dezimalzeichen;
+    nur Punkt: bei genau 3 Nachziffern Tausenderpunkt, sonst Dezimal;
+    nur Komma: Dezimalkomma (mehrere Kommas = Tausender). "" -> None.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    s = str(raw).strip().replace("\xa0", " ").replace("€", "").replace("EUR", "")
+    s = re.sub(r"\s+", "", s)
+    if not s:
+        return None
+    if not re.fullmatch(r"[+-]?[\d.,]+", s):
+        raise ValueError(f"Ungültige Zahl für {field}: {raw!r}")
+    try:
+        if "," in s and "." in s:
+            if s.rfind(",") > s.rfind("."):  # DE: 1.234,56
+                return float(s.replace(".", "").replace(",", "."))
+            return float(s.replace(",", ""))  # EN: 1,234.56
+        if "," in s:
+            if s.count(",") > 1:  # EN-Tausender: 1,234,567
+                return float(s.replace(",", ""))
+            return float(s.replace(",", "."))
+        if s.count(".") > 1:  # DE-Tausender: 1.234.567
+            return float(s.replace(".", ""))
+        if "." in s:
+            int_part, frac = s.lstrip("+-").split(".")
+            if len(frac) == 3 and int_part != "0":  # 280.000 -> Tausender
+                return float(s.replace(".", ""))
+            return float(s)
+        return float(s)
+    except ValueError:
+        raise ValueError(f"Ungültige Zahl für {field}: {raw!r}") from None
+
 
 def mietrendite_pct(
     kaufpreis: float,
@@ -40,15 +83,15 @@ def objekt_rechnung(
 ) -> dict:
     """Führt alle möglichen Berechnungen aus; fehlende Werte -> None."""
     result: dict = {}
-    jahresmiete = rent_monthly * 12 if rent_monthly else None
+    jahresmiete = rent_monthly * 12 if rent_monthly is not None else None
 
-    if price and jahresmiete:
+    if price is not None and price > 0 and jahresmiete is not None and jahresmiete > 0:
         result["kaufnebenkosten_pct"] = kaufnebenkosten_pct
         result["mietrendite_pct"] = mietrendite_pct(
             price, jahresmiete, kaufnebenkosten_pct
         )
         result["mietmultiplikator"] = brutto_mietmultiplikator(price, jahresmiete)
-    if price and traffic_value:
+    if price is not None and traffic_value:
         result["preis_vs_verkehrswert_pct"] = abweichung_pct(price, traffic_value)
     result["jahresnettomiete"] = jahresmiete
     return {k: v for k, v in result.items() if v is not None}

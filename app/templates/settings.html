@@ -11,16 +11,16 @@
   </p>
   <form method="post" action="/settings">
     <label class="full">Kanal-URLs
-      <textarea name="notify_urls" rows="4">{{ notify_urls }}</textarea>
+      <textarea name="notify_urls" rows="4" spellcheck="false">{{ notify_urls }}</textarea>
     </label>
 
     <h2>Crawler &amp; Enrichment</h2>
     <div class="grid-form">
-      <label>Crawl-Intervall (Minuten, min. 5)
-        <input name="crawl_interval_minutes" value="{{ crawl_interval_minutes }}" inputmode="numeric">
+      <label>Crawl-Intervall (Minuten, 5–10.080)
+        <input name="crawl_interval_minutes" value="{{ crawl_interval_minutes }}" inputmode="numeric" min="5" max="10080">
       </label>
       <label>Kaufnebenkosten (%)
-        <input name="kaufnebenkosten_pct" value="{{ kaufnebenkosten_pct }}" inputmode="decimal">
+        <input name="kaufnebenkosten_pct" value="{{ kaufnebenkosten_pct }}" inputmode="decimal" placeholder="z. B. 10 oder 12,5">
       </label>
       <label class="check">
         <input type="checkbox" name="enrich_enabled" value="1"
@@ -35,12 +35,13 @@
       Platzhalter: <code>{address} {zip} {city} {lat} {lon}</code>. Es wird nicht
       abgerufen, nur verlinkt.</p>
     <label class="full">
-      <textarea name="link_templates" rows="6">{{ link_templates }}</textarea>
+      <textarea name="link_templates" rows="6" spellcheck="false">{{ link_templates }}</textarea>
     </label>
     <button>Speichern</button>
   </form>
   <form method="post" action="/settings/notify/test" class="inline">
-    <button class="btn">Testbenachrichtigung senden</button>
+    <button class="btn" data-loading="Test wird gesendet …">Testbenachrichtigung senden</button>
   </form>
+  <p class="muted">Tipp: Nach dem Speichern mit „Testbenachrichtigung" prüfen, ob der Kanal erreichbar ist – ungültige URLs werden sonst still verworfen (Details im Log).</p>
 </section>
 {% endblock %}

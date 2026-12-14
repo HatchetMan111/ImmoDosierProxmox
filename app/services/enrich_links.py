@@ -11,13 +11,17 @@ from app.models import DossierItem, Object
 
 
 def _fmt_url(tmpl: str, obj: Object) -> str:
+    from urllib.parse import quote_plus
+
     address = obj.address or " ".join(
         p for p in [obj.street, obj.zip_code, obj.city] if p
     )
+    # Werte URL-sicher einsetzen (Leerzeichen -> +, &/Umlaute codiert),
+    # damit Straßennamen wie "Müller & Sohn" die URL nicht zerreißen.
     return (
-        tmpl.replace("{address}", address or "")
-        .replace("{zip}", obj.zip_code or "")
-        .replace("{city}", obj.city or "")
+        tmpl.replace("{address}", quote_plus(address or ""))
+        .replace("{zip}", quote_plus(obj.zip_code or ""))
+        .replace("{city}", quote_plus(obj.city or ""))
         .replace("{lat}", str(obj.lat or ""))
         .replace("{lon}", str(obj.lon or ""))
     )

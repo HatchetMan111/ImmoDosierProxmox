@@ -22,9 +22,10 @@ log = logging.getLogger("immoodossier.geocode")
 
 def geocode_address(address: str) -> dict:
     """Liefert {lat, lon, display_name} oder wirft RuntimeError."""
-    url = (
-        f"{config.NOMINATIM_BASE}/search"
-        f"?q={requests.utils.quote(address)}&format=json&limit=1&addressdetails=0"
+    from urllib.parse import urlencode
+
+    url = f"{config.NOMINATIM_BASE}/search?" + urlencode(
+        {"q": address, "format": "json", "limit": 1, "addressdetails": 0}
     )
     GLOBAL_RATE_LIMITER.wait()
     time.sleep(1.0)  # Nominatim-Policy: max. 1 Anfrage/s

@@ -91,12 +91,15 @@ def flush_alert_queue() -> int:
         ).scalars().all()
         if not pending:
             return 0
-        body = "\n\n".join(a.message for a in pending[:50])
+        # Nur die tatsächlich versendeten (max. 50) als gesendet markieren –
+        # der Rest bleibt offen und geht im nächsten Digest raus.
+        batch = pending[:50]
+        body = "\n\n".join(a.message for a in batch)
         ok, detail = send("ImmoDossier – ZVG-Alerts", body)
         if ok:
-            for a in pending:
+            for a in batch:
                 a.sent_at = utcnow()
-            sent = len(pending)
+            sent = len(batch)
         else:
             log.error("Alert-Flush gescheitert: %s", detail)
     return sent

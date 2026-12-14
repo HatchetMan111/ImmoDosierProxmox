@@ -95,12 +95,21 @@ _OLD_LINK_TEMPLATES = [
 
 
 def _seed_defaults() -> None:
-    from app.models import Setting  # lokaler Import vermeidet Zyklen
+    from app.models import AlertRule, Setting  # lokaler Import vermeidet Zyklen
 
     with session_scope() as s:
         for key, value in DEFAULT_SETTINGS.items():
             if s.execute(select(Setting).where(Setting.key == key)).scalar_one_or_none() is None:
                 s.add(Setting(key=key, value_json=json.dumps(value)))
+        # Ohne Default-Regel erzeugt queue_alerts_for_new_auctions nie Alerts
+        # und der Digest bleibt für immer leer – daher "Neue Bekanntmachung"
+        # direkt beim ersten Start anlegen (bewusst: Nutzer kann sie in der DB
+        # deaktivieren; UI-Regelverwaltung ist nicht vorgesehen).
+        has_rule = s.execute(
+            select(AlertRule).where(AlertRule.kind == "new_filing")
+        ).scalar_one_or_none()
+        if has_rule is None:
+            s.add(AlertRule(name="Neue Bekanntmachung", kind="new_filing", active=True))
 
 
 def _migrate_settings() -> None:

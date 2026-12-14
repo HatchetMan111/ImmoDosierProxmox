@@ -9,7 +9,7 @@
     <div>
       <form method="post" action="/objects/{{ obj.id }}/enrich" class="inline">
         <input type="hidden" name="force" value="1">
-        <button class="btn">Dossier aktualisieren</button>
+        <button class="btn" data-loading="Dossier wird aktualisiert …">Dossier aktualisieren</button>
       </form>
       <form method="post" action="/objects/{{ obj.id }}/delete" class="inline"
             onsubmit="return confirm('Objekt wirklich löschen?')">
@@ -18,56 +18,108 @@
     </div>
   </div>
   <dl class="facts">
-    <dt>Adresse</dt><dd>{{ obj.address or (obj.street ~ ", " ~ obj.zip_code ~ " " ~ obj.city) or "–" }}</dd>
-    <dt>Koordinaten</dt><dd>{{ obj.lat ~ ", " ~ obj.lon if obj.lat else "– noch nicht geokodiert –" }}</dd>
+    <dt>Adresse</dt><dd>{% if obj.address %}{{ obj.address }}{% elif obj.street or obj.zip_code or obj.city %}{% if obj.street %}{{ obj.street }}{% if obj.zip_code or obj.city %}, {% endif %}{% endif %}{% if obj.zip_code %}{{ obj.zip_code }}{% if obj.city %} {% endif %}{% endif %}{% if obj.city %}{{ obj.city }}{% endif %}{% else %}–{% endif %}</dd>
+    <dt>Koordinaten</dt><dd>{% if obj.lat is not none and obj.lon is not none %}{{ "%.5f"|format(obj.lat) }}, {{ "%.5f"|format(obj.lon) }} · <a href="https://www.openstreetmap.org/?mlat={{ obj.lat }}&mlon={{ obj.lon }}#map=16/{{ obj.lat }}/{{ obj.lon }}" target="_blank" rel="noopener noreferrer">auf OSM öffnen ↗</a>{% else %}– noch nicht geokodiert –{% endif %}</dd>
     <dt>Typ</dt><dd>{{ obj.property_type or "–" }}</dd>
-    <dt>Kaufpreis</dt><dd>{{ "{:,.0f}".format(obj.price) + " €" if obj.price else "–" }}</dd>
-    <dt>Kaltmiete</dt><dd>{{ "{:,.0f}".format(obj.rent_monthly) + " €/Monat" if obj.rent_monthly else "–" }}</dd>
-    <dt>Verkehrswert</dt><dd>{{ "{:,.0f}".format(obj.traffic_value) + " €" if obj.traffic_value else "–" }}</dd>
+    <dt>Kaufpreis</dt><dd>{{ obj.price|eur }}</dd>
+    <dt>Kaltmiete</dt><dd>{% if obj.rent_monthly is not none %}{{ obj.rent_monthly|eur }}/Monat{% else %}–{% endif %}</dd>
+    <dt>Verkehrswert</dt><dd>{{ obj.traffic_value|eur }}</dd>
     <dt>Aktenzeichen</dt><dd>{{ obj.aktenzeichen or "–" }}</dd>
+    {% if obj.source_url %}<dt>Quelle</dt><dd><a href="{{ obj.source_url }}" target="_blank" rel="noopener noreferrer">{{ obj.source_url }}</a></dd>{% endif %}
     <dt>Notizen</dt><dd>{{ obj.notes or "–" }}</dd>
   </dl>
 </section>
+
+{% set kind_labels = {"geocode": "Geokodierung", "umkreis": "Umkreis-Analyse", "links": "Risiko- & Geo-Links", "calc": "Wirtschaftliche Rechnung", "error": "Fehler", "quelle_roh": "Rohdaten (Quelle)"} %}
 
 <section class="panel">
   <h2>Dossier ({{ items|length }} Einträge)</h2>
   {% if items %}
     {% for item in items %}
-    <div class="dossier-item kind-{{ item.kind }}">
+    {% set payload = item.payload or {} %}
+    <div class="dossier-item{% if item.kind == 'error' %} is-error{% endif %}">
       <div class="dossier-head">
-        <span class="badge kind-{{ item.kind }}">{{ item.kind }}</span>
+        <span class="badge kind-{{ item.kind }}">{{ kind_labels.get(item.kind, item.kind) }}</span>
         <strong>{{ item.title }}</strong>
-        <span class="muted">{{ item.fetched_at.strftime("%d.%m.%Y %H:%M") if item.fetched_at }}</span>
+        <span class="muted">{{ item.fetched_at.strftime("%d.%m.%Y %H:%M") if item.fetched_at }}{% if item.source %} · {{ item.source }}{% endif %}</span>
       </div>
-      {% if item.kind == "links" and item.payload.links %}
+
+      {% if item.kind == "links" and payload.get("links") %}
         <ul class="linklist">
-          {% for l in item.payload.links %}
-          <li><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.name }}</a></li>
+          {% for l in payload.links %}
+          <li><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.name }} ↗</a></li>
           {% endfor %}
         </ul>
-      {% elif item.kind == "umkreis" and item.payload.counts %}
+
+      {% elif item.kind == "geocode" %}
+        {% if payload.get("lat") is not none %}
+        <p>Koordinaten: {{ "%.5f"|format(payload.lat) }}, {{ "%.5f"|format(payload.lon) }}{% if payload.get("cached") %} <span class="muted">(aus Cache)</span>{% endif %}<br>
+        <a href="https://www.openstreetmap.org/?mlat={{ payload.lat }}&mlon={{ payload.lon }}#map=16/{{ payload.lat }}/{{ payload.lon }}" target="_blank" rel="noopener noreferrer">Standort auf OpenStreetMap öffnen ↗</a></p>
+        {% if payload.get("display_name") %}<p class="muted">{{ payload.display_name }}</p>{% endif %}
+        {% else %}<pre>{{ payload | tojson(indent=2) }}</pre>{% endif %}
+
+      {% elif item.kind == "umkreis" and payload.get("counts") %}
+        <p class="muted">Im Umkreis von {{ payload.radius_m|num if payload.get("radius_m") else "?" }} m wurden gezählt:</p>
         <table class="mini">
-          {% for k, v in item.payload.counts.items() %}
-          <tr><td>{{ k }}</td><td>{{ v }}</td></tr>
+          <tbody>
+          {% for k, v in payload.counts.items() %}
+          <tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>
           {% endfor %}
+          </tbody>
         </table>
-        <p class="muted">{{ item.payload.lizenz }}</p>
+        <p class="muted">{{ payload.get("lizenz", "") }}</p>
+
       {% elif item.kind == "calc" %}
         <table class="mini">
-          {% for k, v in item.payload.items() %}
-          <tr><td>{{ k }}</td><td>{{ v }}</td></tr>
+          <tbody>
+          {% if payload.get("mietrendite_pct") is not none %}
+          <tr><td>Brutto-Anfangsrendite{% if payload.get("kaufnebenkosten_pct") is not none %} <span class="muted">(inkl. {{ payload.kaufnebenkosten_pct|pct }} Kaufnebenkosten)</span>{% endif %}</td>
+              <td class="num {% if payload.mietrendite_pct >= 4 %}calc-good{% elif payload.mietrendite_pct >= 2.5 %}calc-mid{% else %}calc-bad{% endif %}">{{ payload.mietrendite_pct|pct }}</td></tr>
+          {% endif %}
+          {% if payload.get("mietmultiplikator") is not none %}
+          <tr><td>Mietmultiplikator (Kaufpreis ÷ Jahresmiete)</td><td class="num">{{ payload.mietmultiplikator|num }}</td></tr>
+          {% endif %}
+          {% if payload.get("jahresnettomiete") is not none %}
+          <tr><td>Jahresnettomiete</td><td class="num">{{ payload.jahresnettomiete|eur }}</td></tr>
+          {% endif %}
+          {% if payload.get("preis_vs_verkehrswert_pct") is not none %}
+          <tr><td>Preis vs. Verkehrswert</td>
+              <td class="num {% if payload.preis_vs_verkehrswert_pct <= 0 %}calc-good{% elif payload.preis_vs_verkehrswert_pct > 10 %}calc-bad{% else %}calc-mid{% endif %}">
+                {% if payload.preis_vs_verkehrswert_pct > 0 %}▲ +{% elif payload.preis_vs_verkehrswert_pct < 0 %}▼ {% endif %}{{ payload.preis_vs_verkehrswert_pct|pct }}
+                <span class="muted">(− = unter Verkehrswert)</span></td></tr>
+          {% endif %}
+          {% for k, v in payload.items() if k not in ("mietrendite_pct", "kaufnebenkosten_pct", "mietmultiplikator", "jahresnettomiete", "preis_vs_verkehrswert_pct") %}
+          <tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>
           {% endfor %}
+          </tbody>
         </table>
+
       {% elif item.kind == "error" %}
-        <p class="err-text">{{ item.payload.error }}</p>
+        <p class="err-text">{{ payload.get("error", item.title) }}</p>
+        {% if payload.get("step") %}<p class="muted">Schritt: {{ payload.step }} – vollständige Fehlerkette im Container-Log (data/app.log).</p>{% endif %}
+
+      {% elif item.kind == "quelle_roh" %}
+        <table class="mini">
+          <tbody>
+          {% for k in ("title", "street", "zip_code", "city", "price", "area_m2", "rooms", "herkunft") %}
+            {% if payload.get(k) not in (none, "") %}
+            <tr><td>{{ k }}</td><td>{{ payload[k]|eur if k == "price" else payload[k] }}</td></tr>
+            {% endif %}
+          {% endfor %}
+          {% if payload.get("source_url") %}<tr><td>source_url</td><td><a href="{{ payload.source_url }}" target="_blank" rel="noopener noreferrer">{{ payload.source_url }}</a></td></tr>{% endif %}
+          </tbody>
+        </table>
+        {% if payload.get("raw") %}<details><summary class="muted">Rohdaten anzeigen</summary><pre>{{ payload.raw }}</pre></details>{% endif %}
+
       {% else %}
-        <pre>{{ item.payload | tojson(indent=2) }}</pre>
+        <pre>{{ payload | tojson(indent=2) }}</pre>
       {% endif %}
     </div>
     {% endfor %}
   {% else %}
-  <p class="muted">Noch kein Dossier. Button „Dossier aktualisieren" drücken
-  (Geokodierung → Umkreis → Links → Rechnung).</p>
+  <div class="empty-state">
+    <p>Noch kein Dossier. „Dossier aktualisieren" lädt Geokodierung, Umkreis-Analyse, Risiko-Links und die Rechnung.</p>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

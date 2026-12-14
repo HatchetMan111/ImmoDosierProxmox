@@ -12,6 +12,7 @@ set -euo pipefail
 APP="immodossier"
 REPO="${REPO:-HatchetMan111/ImmoDosierProxmox}"
 BRANCH="${BRANCH:-main}"
+PORT="${IMMO_PORT:-8080}"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
 
 on_error() {
@@ -44,4 +45,4 @@ pct exec "${CTID}" -- env REPO="${REPO}" BRANCH="${BRANCH}" bash "/tmp/${APP}-ct
   }
 
 CT_IP="$(pct exec "${CTID}" -- hostname -I | awk '{print $1}')"
-echo "  ✔ Update abgeschlossen: http://${CT_IP}:8080"
+echo "  ✔ Update abgeschlossen: http://${CT_IP}:${PORT}"

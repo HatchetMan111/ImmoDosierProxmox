@@ -269,3 +269,34 @@ def test_sync_unbekanntes_bundesland(session):
     sub = _sub_factory(session, kind="plz", value="Hierzland:12345")
     with pytest.raises(LookupError):
         sync_subscription(sub, client=FakeClient("<html></html>"))
+
+
+def test_sync_suche_fehler_wird_am_abo_gespeichert(session):
+    """Regression: search()-Fehler muss last_error setzen (UI zeigt sonst 'ok')."""
+    from sqlalchemy import select
+
+    from app.models import Subscription
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="plz", value="Bayern:80331")
+
+    class BrokenClient(FakeClient):
+        def search(self, land_abk, plz=None):
+            raise ConnectionError("Portal nicht erreichbar")
+
+    with pytest.raises(ConnectionError):
+        sync_subscription(sub, client=BrokenClient(""))
+    row = session.execute(
+        select(Subscription).where(Subscription.id == sub.id)
+    ).scalar_one()
+    assert row.last_error and "ConnectionError" in row.last_error
+    assert row.last_crawled_at is not None
+
+
+def test_sync_gericht_zaehlt_filtered(session):
+    from app.services.zvg import sync_subscription
+
+    sub = _sub_factory(session, kind="gericht", value="Bayern:AG Nürnberg")
+    stats = sync_subscription(sub, client=FakeClient(_load("zvg_searchresult.html")))
+    assert stats["filtered"] == 2
+    assert stats["new"] == 0
