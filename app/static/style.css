@@ -183,6 +183,17 @@ ul.alerts { padding-left: 1.2rem; }
 .calc-bad { color: var(--danger); font-weight: 600; }
 .calc-mid { color: var(--warn); font-weight: 600; }
 
+.steps { margin: 0.4rem 0 0.6rem; padding-left: 1.4rem; }
+.steps li { margin-bottom: 0.45rem; color: var(--muted); }
+.steps li strong { color: var(--text); }
+.steps li.done { color: var(--muted); }
+.steps li.done strong { color: var(--accent); }
+.steps li.done::marker { content: "☑ "; }
+
+.edit-details { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+.edit-details summary { cursor: pointer; color: var(--accent); font-weight: 600; margin-bottom: 0.6rem; }
+.edit-details form { margin-top: 0.6rem; }
+
 .empty-state { text-align: center; padding: 1.4rem 1rem; }
 .empty-state p { color: var(--muted); margin: 0 0 0.9rem; }
 

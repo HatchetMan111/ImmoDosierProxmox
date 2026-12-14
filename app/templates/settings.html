@@ -42,6 +42,9 @@
   <form method="post" action="/settings/notify/test" class="inline">
     <button class="btn" data-loading="Test wird gesendet …">Testbenachrichtigung senden</button>
   </form>
+  <form method="post" action="/settings/notify/flush" class="inline">
+    <button class="btn" data-loading="Digest wird gesendet …">Wartende Alerts jetzt senden (Digest)</button>
+  </form>
   <p class="muted">Tipp: Nach dem Speichern mit „Testbenachrichtigung" prüfen, ob der Kanal erreichbar ist – ungültige URLs werden sonst still verworfen (Details im Log).</p>
 </section>
 {% endblock %}

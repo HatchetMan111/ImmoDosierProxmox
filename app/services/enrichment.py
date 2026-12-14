@@ -48,7 +48,12 @@ def run_enrichment(session, obj: Object, force: bool = False) -> dict:
             summary["errors"] += 1
 
     step("geocode", lambda: geocode_object(session, obj, force=force))
-    step("umkreis", lambda: enrich_radius(session, obj))
+    if obj.lat is not None and obj.lon is not None:
+        step("umkreis", lambda: enrich_radius(session, obj))
+    else:
+        # Kein zweites Fehler-Dossier-Item für dieselbe Ursache (fehlende
+        # Koordinaten) – der Geocode-Fehler oben erklärt es bereits.
+        summary["steps"]["umkreis"] = "übersprungen (keine Koordinaten)"
     step("links", lambda: enrich_links(session, obj))
 
     try:

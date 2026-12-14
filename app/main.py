@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_, select
@@ -127,9 +127,17 @@ def _common_ctx(request: Request) -> dict:
 # --------------------------------------------------------------------------
 # Dashboard
 # --------------------------------------------------------------------------
+OBJECT_STATUSES = ["offen", "beobachtet", "interessant", "verworfen"]
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     ctx = _common_ctx(request)
+    from datetime import datetime, timezone
+
+    from app.services.zvg import parse_auction_date
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     with session_scope() as s:
         ctx["latest_auctions"] = list(
             s.execute(
@@ -146,6 +154,21 @@ def dashboard(request: Request):
                 select(Object).order_by(Object.created_at.desc()).limit(5)
             ).scalars().all()
         )
+        # Nächste anstehende Termine (parsebare Zukunfts-Daten, baldeste zuerst)
+        upcoming = []
+        for auc in s.execute(select(Auction).limit(500)).scalars().all():
+            when = parse_auction_date(auc.auction_date)
+            if when and when >= now:
+                upcoming.append((when, auc))
+        upcoming.sort(key=lambda t: t[0])
+        ctx["next_auctions"] = [
+            {"auction": auc, "when": when, "days": (when.date() - now.date()).days}
+            for when, auc in upcoming[:5]
+        ]
+        ctx["any_crawled"] = s.execute(
+            select(func.count(Subscription.id)).where(Subscription.last_crawled_at != None)  # noqa: E711
+        ).scalar_one() > 0
+    ctx["notify_configured"] = bool(get_setting("notify_urls", []))
     return templates.TemplateResponse(request, "dashboard.html", ctx)
 
 
@@ -214,6 +237,28 @@ def objects_page(request: Request, q: str = "", status: str = "", page: int = 1)
     return templates.TemplateResponse(request, "objects.html", ctx)
 
 
+def _parse_money_fields(price: str, rent_monthly: str, traffic_value: str) -> dict:
+    """Gemeinsame Validierung für Anlegen/Editieren. Wirft ValueError."""
+    from app.services.calc import parse_de_number
+
+    parsed: dict[str, float | None] = {}
+    for field_label, raw in (
+        ("Kaufpreis", price),
+        ("Kaltmiete", rent_monthly),
+        ("Verkehrswert", traffic_value),
+    ):
+        value = parse_de_number(raw, field=field_label)
+        if value is not None and value < 0:
+            raise ValueError(f"{field_label} darf nicht negativ sein")
+        parsed[field_label] = value
+    return parsed
+
+
+def _clean_status(raw: str) -> str:
+    raw = (raw or "").strip()
+    return raw if raw in OBJECT_STATUSES else "offen"
+
+
 @app.post("/objects")
 def objects_create(
     title: str = Form(...),
@@ -225,25 +270,16 @@ def objects_create(
     price: str = Form(""),
     rent_monthly: str = Form(""),
     traffic_value: str = Form(""),
+    aktenzeichen: str = Form(""),
+    status: str = Form("offen"),
     notes: str = Form(""),
 ):
-    from app.services.calc import parse_de_number
-
     if not title.strip():
         return _redirect("/objects", err="Bitte einen Titel angeben")
-    parsed: dict[str, float | None] = {}
-    for field_label, raw in (
-        ("Kaufpreis", price),
-        ("Kaltmiete", rent_monthly),
-        ("Verkehrswert", traffic_value),
-    ):
-        try:
-            value = parse_de_number(raw, field=field_label)
-        except ValueError as exc:
-            return _redirect("/objects", err=str(exc))
-        if value is not None and value < 0:
-            return _redirect("/objects", err=f"{field_label} darf nicht negativ sein")
-        parsed[field_label] = value
+    try:
+        parsed = _parse_money_fields(price, rent_monthly, traffic_value)
+    except ValueError as exc:
+        return _redirect("/objects", err=str(exc))
 
     with session_scope() as s:
         obj = Object(
@@ -256,12 +292,122 @@ def objects_create(
             price=parsed["Kaufpreis"],
             rent_monthly=parsed["Kaltmiete"],
             traffic_value=parsed["Verkehrswert"],
+            aktenzeichen=aktenzeichen.strip() or None,
+            status=_clean_status(status),
             notes=notes.strip() or None,
         )
         s.add(obj)
         s.flush()
         obj_id = obj.id
     return _redirect(f"/objects/{obj_id}", msg=f"Objekt '{title.strip()}' angelegt")
+
+
+@app.post("/objects/{obj_id}/edit")
+def object_edit(
+    obj_id: int,
+    title: str = Form(...),
+    address: str = Form(""),
+    city: str = Form(""),
+    zip_code: str = Form(""),
+    street: str = Form(""),
+    property_type: str = Form(""),
+    price: str = Form(""),
+    rent_monthly: str = Form(""),
+    traffic_value: str = Form(""),
+    aktenzeichen: str = Form(""),
+    status: str = Form("offen"),
+    notes: str = Form(""),
+):
+    if not title.strip():
+        return _redirect(f"/objects/{obj_id}", err="Bitte einen Titel angeben")
+    try:
+        parsed = _parse_money_fields(price, rent_monthly, traffic_value)
+    except ValueError as exc:
+        return _redirect(f"/objects/{obj_id}", err=str(exc))
+
+    new_address = address.strip() or None
+    new_street = street.strip() or None
+    new_zip = zip_code.strip() or None
+    new_city = city.strip() or None
+    with session_scope() as s:
+        obj = s.get(Object, obj_id)
+        if obj is None:
+            return _redirect("/objects", err=f"Objekt {obj_id} nicht gefunden")
+        # Adressänderung entwertet die gecachte Geokodierung (sonst läuft die
+        # Umkreis-Analyse mit alten Koordinaten weiter).
+        address_changed = (
+            obj.address, obj.street, obj.zip_code, obj.city
+        ) != (new_address, new_street, new_zip, new_city)
+        obj.title = title.strip()
+        obj.address = new_address
+        obj.street = new_street
+        obj.zip_code = new_zip
+        obj.city = new_city
+        obj.property_type = property_type.strip() or None
+        obj.price = parsed["Kaufpreis"]
+        obj.rent_monthly = parsed["Kaltmiete"]
+        obj.traffic_value = parsed["Verkehrswert"]
+        obj.aktenzeichen = aktenzeichen.strip() or None
+        obj.status = _clean_status(status)
+        obj.notes = notes.strip() or None
+        if address_changed:
+            obj.lat = None
+            obj.lon = None
+    msg = "Objekt gespeichert"
+    if address_changed:
+        msg += " – Adresse geändert, Koordinaten werden beim nächsten Dossier-Lauf neu ermittelt"
+    return _redirect(f"/objects/{obj_id}", msg=msg)
+
+
+@app.get("/objects/export.csv")
+def objects_export_csv(q: str = "", status: str = ""):
+    """CSV-Export aller (gefilterten) Objekte – z. B. für Excel/Weitergabe."""
+    import csv
+    import io
+
+    with session_scope() as s:
+        stmt = select(Object).order_by(Object.created_at.desc())
+        if q.strip():
+            like = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Object.title.ilike(like),
+                    Object.city.ilike(like),
+                    Object.zip_code.ilike(like),
+                    Object.street.ilike(like),
+                    Object.aktenzeichen.ilike(like),
+                )
+            )
+        if status.strip():
+            stmt = stmt.where(Object.status == status.strip())
+        rows = s.execute(stmt).scalars().all()
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=";")
+        writer.writerow(
+            ["Titel", "Straße", "PLZ", "Ort", "Adresse", "Typ", "Kaufpreis (€)",
+             "Kaltmiete (€/Monat)", "Verkehrswert (€)", "Aktenzeichen", "Status",
+             "Breitengrad", "Längengrad", "Quelle (URL)", "Notizen", "Angelegt am"]
+        )
+        for o in rows:
+            writer.writerow([
+                o.title, o.street or "", o.zip_code or "", o.city or "",
+                o.address or "", o.property_type or "",
+                "" if o.price is None else f"{o.price:.2f}".replace(".", ","),
+                "" if o.rent_monthly is None else f"{o.rent_monthly:.2f}".replace(".", ","),
+                "" if o.traffic_value is None else f"{o.traffic_value:.2f}".replace(".", ","),
+                o.aktenzeichen or "", o.status or "",
+                "" if o.lat is None else str(o.lat).replace(".", ","),
+                "" if o.lon is None else str(o.lon).replace(".", ","),
+                o.source_url or "", (o.notes or "").replace("\n", " "),
+                o.created_at.strftime("%d.%m.%Y %H:%M") if o.created_at else "",
+            ])
+    body = "\ufeff" + buf.getvalue()  # BOM: Excel erkennt Umlaute korrekt
+    return Response(
+        body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="immodossier-objekte.csv"'},
+    )
+
 
 
 @app.get("/objects/{obj_id}", response_class=HTMLResponse)
@@ -278,7 +424,12 @@ def object_detail(request: Request, obj_id: int):
                 .order_by(DossierItem.fetched_at.desc())
             ).scalars().all()
         )
-        ctx.update(obj=obj, items=items)
+        ctx.update(
+            obj=obj,
+            items=items,
+            statuses=OBJECT_STATUSES,
+            enrich_enabled=get_setting("enrich_enabled", True),
+        )
         return templates.TemplateResponse(request, "object_detail.html", ctx)
 
 
@@ -295,6 +446,13 @@ def object_delete(obj_id: int):
 def object_enrich(obj_id: int, force: str = Form("")):
     from app.services.enrichment import run_enrichment
 
+    # Master-Schalter aus den Einstellungen respektieren – kein stilles
+    # Überschreiben per force-Flag mehr (die UI schickt es nicht mehr mit).
+    if not get_setting("enrich_enabled", True):
+        return _redirect(
+            f"/objects/{obj_id}",
+            err="Enrichment ist in den Einstellungen deaktiviert – bitte dort aktivieren",
+        )
     try:
         with session_scope() as s:
             obj = s.get(Object, obj_id)
@@ -446,6 +604,44 @@ def zvg_crawl_all():
     return _redirect("/zvg", msg="Crawl aller Abos im Hintergrund gestartet")
 
 
+@app.post("/zvg/auctions/{auction_id}/to-object")
+def auction_to_object(auction_id: int):
+    """Bekanntmachung als Objekt übernehmen – der Kern-Workflow:
+    Fund im Monitor -> Objekt mit Verkehrswert/AZ/Adresse -> Dossier."""
+    from app.services.zvg import auction_to_object_fields
+
+    with session_scope() as s:
+        auction = s.get(Auction, auction_id)
+        if auction is None:
+            return _redirect("/zvg", err="Bekanntmachung nicht gefunden")
+        if auction.object_id:
+            return _redirect(
+                f"/objects/{auction.object_id}",
+                msg="Bekanntmachung wurde bereits als Objekt übernommen",
+            )
+        # Dedupe über Aktenzeichen: existiert schon ein Objekt damit, verknüpfen
+        existing_obj = None
+        if auction.aktenzeichen:
+            existing_obj = s.execute(
+                select(Object).where(Object.aktenzeichen == auction.aktenzeichen)
+            ).scalars().first()
+        if existing_obj is not None:
+            auction.object_id = existing_obj.id
+            return _redirect(
+                f"/objects/{existing_obj.id}",
+                msg="Bekanntmachung mit bestehendem Objekt verknüpft",
+            )
+        obj = Object(**auction_to_object_fields(auction))
+        s.add(obj)
+        s.flush()
+        auction.object_id = obj.id
+        obj_id = obj.id
+    return _redirect(
+        f"/objects/{obj_id}",
+        msg="Objekt aus Bekanntmachung übernommen – bitte Stammdaten prüfen, dann „Dossier aktualisieren“",
+    )
+
+
 # --------------------------------------------------------------------------
 # Import
 # --------------------------------------------------------------------------
@@ -551,6 +747,23 @@ def settings_save(
     if skipped:
         msg += f" – {skipped} ungültige Link-Zeile(n) übersprungen (Format: Name|URL, URL ohne Leerzeichen)"
     return _redirect("/settings", msg=msg)
+
+
+@app.post("/settings/notify/flush")
+def settings_notify_flush():
+    """Wartende Alerts sofort als Digest versenden (statt bis 08:00 UTC zu warten)."""
+    from app.services.notify import flush_alert_queue
+
+    with session_scope() as s:
+        pending = s.execute(
+            select(func.count(AlertLog.id)).where(AlertLog.sent_at == None)  # noqa: E711
+        ).scalar_one()
+    if not pending:
+        return _redirect("/settings", msg="Keine wartenden Alerts – nichts zu versenden")
+    sent = flush_alert_queue()
+    if sent:
+        return _redirect("/settings", msg=f"Digest versendet: {sent} Alert(s)")
+    return _redirect("/settings", err="Digest konnte nicht gesendet werden (Kanal/Netz prüfen, Details im Log)")
 
 
 @app.post("/settings/notify/test")

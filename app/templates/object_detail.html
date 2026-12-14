@@ -7,10 +7,13 @@
   <div class="panel-head">
     <h2>Stammdaten</h2>
     <div>
+      {% if enrich_enabled %}
       <form method="post" action="/objects/{{ obj.id }}/enrich" class="inline">
-        <input type="hidden" name="force" value="1">
         <button class="btn" data-loading="Dossier wird aktualisiert …">Dossier aktualisieren</button>
       </form>
+      {% else %}
+      <span class="muted">Enrichment ist in den <a href="/settings">Einstellungen</a> deaktiviert.</span>
+      {% endif %}
       <form method="post" action="/objects/{{ obj.id }}/delete" class="inline"
             onsubmit="return confirm('Objekt wirklich löschen?')">
         <button class="btn danger">Löschen</button>
@@ -28,6 +31,31 @@
     {% if obj.source_url %}<dt>Quelle</dt><dd><a href="{{ obj.source_url }}" target="_blank" rel="noopener noreferrer">{{ obj.source_url }}</a></dd>{% endif %}
     <dt>Notizen</dt><dd>{{ obj.notes or "–" }}</dd>
   </dl>
+
+  <details class="edit-details">
+    <summary>✏️ Stammdaten bearbeiten</summary>
+    <form method="post" action="/objects/{{ obj.id }}/edit" class="grid-form">
+      <label>Titel* <input name="title" required value="{{ obj.title }}"></label>
+      <label>Status
+        <select name="status">
+          {% for st in statuses %}<option value="{{ st }}"{% if st == obj.status %} selected{% endif %}>{{ st }}</option>{% endfor %}
+        </select>
+        <span class="field-hint">offen = neu · beobachtet = im Blick · interessant = ernsthaft prüfen · verworfen = raus</span>
+      </label>
+      <label>Straße <input name="street" value="{{ obj.street or '' }}"></label>
+      <label>PLZ <input name="zip_code" maxlength="5" inputmode="numeric" value="{{ obj.zip_code or '' }}"></label>
+      <label>Ort <input name="city" value="{{ obj.city or '' }}"></label>
+      <label>Objekttyp <input name="property_type" value="{{ obj.property_type or '' }}" placeholder="ETW / EFH / MFH …"></label>
+      <label>Kaufpreis (€) <input name="price" inputmode="decimal" value="{{ obj.price|num if obj.price is not none else '' }}"></label>
+      <label>Kaltmiete (€/Monat) <input name="rent_monthly" inputmode="decimal" value="{{ obj.rent_monthly|num if obj.rent_monthly is not none else '' }}"></label>
+      <label>Verkehrswert (€) <input name="traffic_value" inputmode="decimal" value="{{ obj.traffic_value|num if obj.traffic_value is not none else '' }}"></label>
+      <label>Aktenzeichen <input name="aktenzeichen" value="{{ obj.aktenzeichen or '' }}"></label>
+      <label class="full">Adresse (Freitext, Alternative zu Straße/PLZ/Ort) <input name="address" value="{{ obj.address or '' }}"></label>
+      <label class="full">Notizen <textarea name="notes" rows="3">{{ obj.notes or '' }}</textarea></label>
+      <button class="full">Speichern</button>
+      <p class="muted full">Tipp: Nach Adressänderung werden die Koordinaten verworfen – das Dossier ermittelt sie beim nächsten Lauf neu (Umkreis passt dann zur neuen Adresse).</p>
+    </form>
+  </details>
 </section>
 
 {% set kind_labels = {"geocode": "Geokodierung", "umkreis": "Umkreis-Analyse", "links": "Risiko- & Geo-Links", "calc": "Wirtschaftliche Rechnung", "error": "Fehler", "quelle_roh": "Rohdaten (Quelle)"} %}

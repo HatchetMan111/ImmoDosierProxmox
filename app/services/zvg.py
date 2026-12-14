@@ -116,6 +116,70 @@ def _clean_euro(raw: str) -> float | None:
         return None
 
 
+_AUCTION_DATE_RE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})(?:,\s*(\d{1,2}):(\d{2}))?")
+_PLZ_CITY_SNIPPET_RE = re.compile(r"\b(\d{5})\s+([A-ZÄÖÜ][a-zäöüß\- ]{2,40})")
+_STREET_SNIPPET_RE = re.compile(
+    r"\b([A-ZÄÖÜ][\wäöüß\-]{1,30}(?:str\.|straße|strasse|weg|allee|gasse|platz|damm|ring|ufer|berg|tal)"
+    r"(?:\s+[\w\-]{1,20})?\s+\d{1,4}[a-zA-Z]?)"
+)
+
+
+def parse_auction_date(raw: str | None):
+    """'28.08.2026, 09:30 Uhr' -> datetime (naiv) oder None."""
+    from datetime import datetime
+
+    if not raw:
+        return None
+    m = _AUCTION_DATE_RE.search(raw)
+    if not m:
+        return None
+    try:
+        return datetime(
+            int(m.group(3)), int(m.group(2)), int(m.group(1)),
+            int(m.group(4) or 0), int(m.group(5) or 0),
+        )
+    except ValueError:
+        return None
+
+
+def auction_to_object_fields(auction) -> dict:
+    """Leitet Objekt-Felder aus einer Bekanntmachung ab (best effort).
+
+    Snippet-Heuristik für Straße/PLZ/Ort; Titel aus dem ersten
+    Snippet-Abschnitt. Der Nutzer prüft/korrigiert danach im Formular.
+    """
+    snippet = (auction.address_snippet or "").strip()
+    plz_m = _PLZ_CITY_SNIPPET_RE.search(snippet)
+    street_m = _STREET_SNIPPET_RE.search(snippet)
+    city = plz_m.group(2).strip().rstrip(",") if plz_m else ""
+    # Titel: erster sinnvoller Abschnitt vor " – " bzw. Komma, sonst AZ + Ort
+    title_src = snippet.split(" – ")[0].strip()
+    if len(title_src) > 80:
+        title_src = title_src[:80].rsplit(" ", 1)[0]
+    title = title_src or (
+        f"ZVG {auction.aktenzeichen or ''} {city}".strip() or "ZVG-Objekt"
+    )
+    notes_parts = [
+        "Aus ZVG-Bekanntmachung übernommen.",
+        f"Aktenzeichen: {auction.aktenzeichen}" if auction.aktenzeichen else "",
+        f"Gericht: {auction.court}" if auction.court else "",
+        f"Termin: {auction.auction_date}" if auction.auction_date else "",
+        f"Bundesland: {auction.bundesland}" if auction.bundesland else "",
+    ]
+    return {
+        "title": title[:200],
+        "street": street_m.group(1).strip() if street_m else None,
+        "zip_code": plz_m.group(1) if plz_m else None,
+        "city": city or None,
+        "address": snippet[:500] or None,
+        "traffic_value": auction.verkehrswert,
+        "aktenzeichen": auction.aktenzeichen,
+        "source_url": auction.source_url,
+        "status": "offen",
+        "notes": "\n".join(p for p in notes_parts if p),
+    }
+
+
 def _normalize_date(match: re.Match) -> str:
     """'28. August 2026, 09:30 Uhr' -> '28.08.2026, 09:30 Uhr'."""
     day = int(match.group(1))

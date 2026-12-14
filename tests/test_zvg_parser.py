@@ -300,3 +300,32 @@ def test_sync_gericht_zaehlt_filtered(session):
     stats = sync_subscription(sub, client=FakeClient(_load("zvg_searchresult.html")))
     assert stats["filtered"] == 2
     assert stats["new"] == 0
+
+
+def test_parse_auction_date():
+    from app.services.zvg import parse_auction_date
+
+    dt = parse_auction_date("28.08.2026, 09:30 Uhr")
+    assert (dt.year, dt.month, dt.day, dt.hour, dt.minute) == (2026, 8, 28, 9, 30)
+    assert parse_auction_date("28.08.2026") is not None
+    assert parse_auction_date("kein Datum") is None
+    assert parse_auction_date(None) is None
+
+
+def test_auction_to_object_fields():
+    from app.services.zvg import Announcement, auction_to_object_fields
+
+    ann = Announcement(
+        aktenzeichen="17 K 1234/24", verkehrswert=380000.0,
+        auction_date="28.08.2026, 09:30 Uhr", court="AG München", bundesland="Bayern",
+        address_snippet="Musterstraße 12, 80331 München – Eigentumswohnung, 3 Zimmer",
+        source_url="https://www.zvg-portal.de/x",
+    )
+    f = auction_to_object_fields(ann)
+    assert f["zip_code"] == "80331"
+    assert f["city"] == "München"
+    assert f["street"].startswith("Musterstraße 12")
+    assert f["traffic_value"] == 380000.0
+    assert f["aktenzeichen"] == "17 K 1234/24"
+    assert f["status"] == "offen"
+    assert "28.08.2026" in f["notes"]

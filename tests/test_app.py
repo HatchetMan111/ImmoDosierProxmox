@@ -354,3 +354,104 @@ def test_flush_marks_only_sent_batch(monkeypatch):
     with session_scope() as s:
         for row in s.execute(select(AlertLog)).scalars().all():
             s.delete(row)
+
+
+def _make_auction(**kw):
+    from app.database import session_scope
+    from app.models import Auction
+
+    kw.setdefault("aktenzeichen", "99 K 999/26")
+    kw.setdefault("verkehrswert", 250000.0)
+    kw.setdefault("address_snippet", "Am Feldrain 3, 86150 Augsburg – Reihenhaus")
+    kw.setdefault("source_url", "https://www.zvg-portal.de/test99")
+    with session_scope() as s:
+        a = Auction(**kw)
+        s.add(a)
+        s.flush()
+        return a.id
+
+
+def test_auction_to_object_flow_and_dedupe():
+    aid = _make_auction()
+    with TestClient(app) as client:
+        resp = client.post(f"/zvg/auctions/{aid}/to-object", follow_redirects=False)
+        assert resp.status_code == 303
+        loc = unquote(resp.headers["location"])
+        assert "übernommen" in loc
+        obj_id = loc.split("/objects/", 1)[1].split("?", 1)[0]
+        page = client.get(f"/objects/{obj_id}")
+        assert "86150" in page.text and "Augsburg" in page.text
+        # Vault: Verkehrswert aus der Bekanntmachung
+        assert "250.000 €" in page.text
+        # Erneuter Klick: kein Duplikat, Weiterleitung auf dasselbe Objekt
+        again = client.post(f"/zvg/auctions/{aid}/to-object", follow_redirects=False)
+        assert f"/objects/{obj_id}" in again.headers["location"]
+        assert "bereits" in unquote(again.headers["location"])
+
+
+def test_object_edit_and_coord_invalidation():
+    with TestClient(app) as client:
+        resp = client.post("/objects", data={"title": "EditTest", "city": "Augsburg",
+                                             "price": "280.000"},
+                           follow_redirects=False)
+        obj_id = resp.headers["location"].split("/objects/", 1)[1].split("?", 1)[0]
+        from app.database import session_scope
+        from app.models import Object
+
+        with session_scope() as s:
+            o = s.get(Object, int(obj_id))
+            o.lat, o.lon = 48.35, 10.89
+        edit = client.post(f"/objects/{obj_id}/edit", data={
+            "title": "EditTest Neu", "city": "München", "zip_code": "80331",
+            "street": "Hauptstr. 1", "price": "300.000", "status": "interessant",
+        }, follow_redirects=False)
+        assert "gespeichert" in unquote(edit.headers["location"])
+        with session_scope() as s:
+            o = s.get(Object, int(obj_id))
+            assert o.city == "München"
+            assert o.status == "interessant"
+            assert o.lat is None and o.lon is None  # Adresse geändert -> Cache verworfen
+        bad = client.post(f"/objects/{obj_id}/edit", data={
+            "title": "EditTest Neu", "price": "-100"}, follow_redirects=False)
+        assert "negativ" in unquote(bad.headers["location"])
+
+
+def test_objects_export_csv():
+    with TestClient(app) as client:
+        client.post("/objects", data={"title": "ExportTestObjekt", "city": "Passau",
+                                      "price": "199.000"}, follow_redirects=False)
+        resp = client.get("/objects/export.csv")
+        assert resp.status_code == 200
+        assert "ExportTestObjekt" in resp.text
+        assert "Kaufpreis" in resp.text
+        assert "attachment" in resp.headers["content-disposition"]
+
+
+def test_enrichment_skips_umkreis_without_coords(session):
+    """Ohne Koordinaten nur EIN Fehler-Item (Geocode), Umkreis wird übersprungen."""
+    from app.models import DossierItem, Object
+    from app.services.enrichment import run_enrichment
+    from sqlalchemy import select
+
+    obj = Object(title="OhneAdresse")
+    session.add(obj)
+    session.flush()
+    summary = run_enrichment(session, obj)
+    assert summary["steps"]["umkreis"].startswith("übersprungen")
+    errors = session.execute(
+        select(DossierItem).where(DossierItem.object_id == obj.id, DossierItem.kind == "error")
+    ).scalars().all()
+    assert len(errors) == 1  # nur Geocode, nicht doppelt
+
+
+def test_digest_flush_endpoint(monkeypatch):
+    from app.database import session_scope
+    from app.models import AlertLog
+    from app.services import notify
+
+    monkeypatch.setattr(notify, "send", lambda t, b: (True, "ok"))
+    with session_scope() as s:
+        s.add(AlertLog(message="Flush-Test-Alert"))
+    with TestClient(app) as client:
+        resp = client.post("/settings/notify/flush", follow_redirects=False)
+        assert "Digest versendet" in unquote(resp.headers["location"])

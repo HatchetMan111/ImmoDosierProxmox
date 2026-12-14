@@ -102,7 +102,7 @@
   {% if auctions %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Aktenzeichen</th><th>Gericht / Bundesland</th><th>Termin</th><th class="num">Verkehrswert</th><th>Kurzinfo</th></tr></thead>
+    <thead><tr><th>Aktenzeichen</th><th>Gericht / Bundesland</th><th>Termin</th><th class="num">Verkehrswert</th><th>Kurzinfo</th><th></th></tr></thead>
     <tbody>
     {% for a in auctions %}
     <tr>
@@ -111,6 +111,15 @@
       <td>{{ a.auction_date or "–" }}</td>
       <td class="num">{{ a.verkehrswert|eur }}</td>
       <td class="snippet">{% if a.address_snippet %}{{ a.address_snippet[:160] }}{% if a.address_snippet|length > 160 %}…{% endif %}{% endif %}</td>
+      <td class="actions">
+        {% if a.object_id %}
+          <a class="btn small" href="/objects/{{ a.object_id }}">Objekt →</a>
+        {% else %}
+          <form method="post" action="/zvg/auctions/{{ a.id }}/to-object" class="inline">
+            <button class="btn small" title="Erstellt ein Objekt mit Verkehrswert, Aktenzeichen und Adresse aus dieser Bekanntmachung">Objekt übernehmen</button>
+          </form>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
     </tbody>

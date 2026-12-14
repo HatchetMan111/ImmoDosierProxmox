@@ -14,6 +14,15 @@
       <span class="field-hint">Deutsches Format: Punkt = Tausender, Komma = Dezimal</span></label>
     <label>Kaltmiete (€/Monat) <input name="rent_monthly" inputmode="decimal" placeholder="z. B. 950"></label>
     <label>Verkehrswert (€) <input name="traffic_value" inputmode="decimal" placeholder="z. B. 350.000"></label>
+    <label>Aktenzeichen <input name="aktenzeichen" placeholder="z. B. 17 K 1234/24"></label>
+    <label>Status
+      <select name="status">
+        <option value="offen" selected>offen</option>
+        <option value="beobachtet">beobachtet</option>
+        <option value="interessant">interessant</option>
+        <option value="verworfen">verworfen</option>
+      </select>
+    </label>
     <label class="full">Adresse (alternativ zu Straße/PLZ/Ort) <input name="address" autocomplete="street-address"></label>
     <label class="full">Notizen <textarea name="notes" rows="2"></textarea></label>
     <button class="full">Anlegen</button>
@@ -21,7 +30,10 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><h2>Bestand ({{ total }} Objekte{% if q or status %} – gefiltert{% endif %})</h2></div>
+  <div class="panel-head">
+    <h2>Bestand ({{ total }} Objekte{% if q or status %} – gefiltert{% endif %})</h2>
+    <a class="btn small" href="/objects/export.csv?q={{ q|urlencode }}&status={{ status|urlencode }}">⬇ CSV exportieren</a>
+  </div>
   <form method="get" action="/objects" class="toolbar">
     <label>Suche <input type="search" name="q" value="{{ q or '' }}" placeholder="Titel, Ort, PLZ, Aktenzeichen…"></label>
     {% if statuses %}

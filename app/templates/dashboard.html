@@ -9,6 +9,46 @@
   <a class="card" href="/settings"><span class="num">{{ pending_alerts }}</span>Alerts offen</a>
 </section>
 
+{% if sub_count == 0 or not notify_configured or not any_crawled %}
+<section class="panel onboarding">
+  <h2>🚀 Erste Schritte</h2>
+  <ol class="steps">
+    <li class="{% if sub_count > 0 %}done{% endif %}"><strong>ZVG-Abo anlegen</strong> – PLZ-Filter für deine Wunschregion (z. B. <code>Bayern:80331,86150</code>). <a href="/zvg">Zum ZVG-Monitor →</a></li>
+    <li class="{% if any_crawled %}done{% endif %}"><strong>Ersten Crawl starten</strong> – „Jetzt crawlen" am Abo; neue Termine erscheinen in der Liste. <a href="/zvg">Crawl auslösen →</a></li>
+    <li class="{% if notify_configured %}done{% endif %}"><strong>Benachrichtigung einrichten</strong> – z. B. ntfy auf dem Handy, dann ist morgens kein Dashboard nötig. <a href="/settings">In Einstellungen →</a></li>
+    <li class="{% if obj_count > 0 %}done{% endif %}"><strong>Fund als Objekt übernehmen</strong> – in der Bekanntmachungs-Liste „Objekt übernehmen", Stammdaten prüfen, „Dossier aktualisieren".</li>
+  </ol>
+  <p class="muted">Danach läuft alles automatisch: Crawl im Hintergrund, Alerts als Digest (08:00 UTC) oder sofort per Knopf in den Einstellungen.</p>
+</section>
+{% endif %}
+
+{% if next_auctions %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>📅 Nächste Termine</h2>
+    <a class="btn" href="/zvg">Alle Bekanntmachungen →</a>
+  </div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Termin</th><th>in</th><th>Aktenzeichen</th><th>Gericht / Bundesland</th><th class="num">Verkehrswert</th><th></th></tr></thead>
+    <tbody>
+    {% for n in next_auctions %}
+    <tr>
+      <td>{{ n.auction.auction_date or "–" }}</td>
+      <td>{% if n.days == 0 %}<span class="badge err-badge">heute!</span>{% elif n.days == 1 %}<span class="badge neu-badge">morgen</span>{% else %}in {{ n.days }} Tagen{% endif %}</td>
+      <td>{{ n.auction.aktenzeichen or "–" }}</td>
+      <td>{{ n.auction.court or n.auction.bundesland or "–" }}</td>
+      <td class="num">{{ n.auction.verkehrswert|eur }}</td>
+      <td class="actions">{% if n.auction.object_id %}<a class="btn small" href="/objects/{{ n.auction.object_id }}">Objekt →</a>{% else %}
+        <form method="post" action="/zvg/auctions/{{ n.auction.id }}/to-object" class="inline"><button class="btn small">Objekt übernehmen</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="panel">
   <div class="panel-head">
     <h2>Neueste ZVG-Bekanntmachungen</h2>
